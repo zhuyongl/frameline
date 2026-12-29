@@ -21,5 +21,14 @@ export {
   releaseNativeVision,
 } from './nativeVision';
 export { CORE_JOINT_ANGLES, POSE } from './poseLandmarks';
+export {
+  INITIAL_SCENE_CHANGE_STATE,
+  SCENE_SAMPLE_MS,
+  SCENE_SEEK_SAMPLE_MS,
+  canRefreshRecommendation,
+  cosineSimilarity,
+  stepSceneChange,
+  type RecommendMode,
+} from './sceneChange';
 
 export const VISION_MODULE = 'vision' as const;

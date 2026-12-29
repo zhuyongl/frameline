@@ -18,6 +18,8 @@ export function PortraitHud({
   collapsed,
   inspecting,
   pickerOpen,
+  recommendMode,
+  sceneToast,
   onToggleCollapsed,
   onInspect,
   onCloseInspect,
@@ -31,6 +33,8 @@ export function PortraitHud({
   collapsed: boolean;
   inspecting: boolean;
   pickerOpen: boolean;
+  recommendMode: 'auto' | 'manual';
+  sceneToast: string | null;
   onToggleCollapsed: () => void;
   onInspect: () => void;
   onCloseInspect: () => void;
@@ -60,13 +64,24 @@ export function PortraitHud({
               )}
             </Pressable>
             <View style={styles.thumbActions}>
+              <Text style={styles.modeChip}>{recommendMode === 'manual' ? '手动' : '自动'}</Text>
               <Pressable onPress={onCycle} style={styles.miniChip}>
                 <Text style={styles.miniChipText}>换一个</Text>
               </Pressable>
               <Pressable onPress={onOpenPicker} style={styles.miniChip}>
                 <Text style={styles.miniChipText}>模板</Text>
               </Pressable>
+              {recommendMode === 'manual' ? (
+                <Pressable onPress={onReRecommend} style={styles.miniChip}>
+                  <Text style={styles.miniChipText}>自动推荐</Text>
+                </Pressable>
+              ) : null}
             </View>
+            {sceneToast ? (
+              <View style={styles.toast}>
+                <Text style={styles.toastText}>{sceneToast}</Text>
+              </View>
+            ) : null}
           </View>
         )}
       </View>
@@ -84,7 +99,9 @@ export function PortraitHud({
             <View style={styles.pickerHeader}>
               <Text style={styles.pickerTitle}>选择参考姿势</Text>
               <Pressable onPress={onReRecommend}>
-                <Text style={styles.pickerLink}>重新推荐</Text>
+                <Text style={styles.pickerLink}>
+                  {recommendMode === 'manual' ? '自动推荐' : '重新推荐'}
+                </Text>
               </Pressable>
             </View>
             <ScrollView>
@@ -165,6 +182,25 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   miniChipText: {
+    color: '#F5F5F5',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  modeChip: {
+    color: '#F2C14E',
+    fontSize: 11,
+    fontWeight: '600',
+    paddingHorizontal: 2,
+  },
+  toast: {
+    marginTop: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    maxWidth: 120,
+  },
+  toastText: {
     color: '#F5F5F5',
     fontSize: 11,
     fontWeight: '600',

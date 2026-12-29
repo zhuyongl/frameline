@@ -661,6 +661,8 @@ export function CameraScreen() {
             onCloseInspect={portraitHud.closeInspect}
             onOpenPicker={portraitHud.openPicker}
             onClosePicker={portraitHud.closePicker}
+            recommendMode={portraitGuidance.recommendMode}
+            sceneToast={portraitGuidance.sceneToast}
             onCycle={portraitGuidance.cycleTemplate}
             onSelect={(id) => {
               setManualPortraitTemplateId(id);

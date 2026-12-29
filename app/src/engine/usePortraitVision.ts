@@ -10,6 +10,7 @@ import {
 } from '../vision/nativeVision';
 
 const SAMPLE_MS = 280;
+const DEFAULT_SCENE_INTERVAL_MS = 1800;
 
 export interface PortraitVisionState {
   ready: boolean;
@@ -19,6 +20,7 @@ export interface PortraitVisionState {
   keypoints: PoseKeypoint[] | null;
   sceneEmbedding: Float32Array | null;
   lastSampleAt: number;
+  lastSceneAt: number;
 }
 
 const IDLE_VISION: PortraitVisionState = {
@@ -29,6 +31,7 @@ const IDLE_VISION: PortraitVisionState = {
   keypoints: null,
   sceneEmbedding: null,
   lastSampleAt: 0,
+  lastSceneAt: 0,
 };
 
 export function usePortraitVision({
@@ -36,21 +39,27 @@ export function usePortraitVision({
   cameraRef,
   cameraReady,
   wantSceneEmbedding,
+  sceneIntervalMs = DEFAULT_SCENE_INTERVAL_MS,
 }: {
   enabled: boolean;
   cameraRef: RefObject<CameraRef | null>;
   cameraReady: boolean;
   wantSceneEmbedding: boolean;
+  sceneIntervalMs?: number;
 }): PortraitVisionState {
   const [state, setState] = useState<PortraitVisionState>(IDLE_VISION);
   const inFlightRef = useRef(false);
   const embeddingRef = useRef<Float32Array | null>(null);
   const wantSceneRef = useRef(wantSceneEmbedding);
+  const sceneIntervalRef = useRef(sceneIntervalMs);
+  const lastSceneEncodeAtRef = useRef(0);
   wantSceneRef.current = wantSceneEmbedding;
+  sceneIntervalRef.current = sceneIntervalMs;
 
   useEffect(() => {
     if (!enabled) {
       embeddingRef.current = null;
+      lastSceneEncodeAtRef.current = 0;
       setState(IDLE_VISION);
       void releaseNativeVision();
       return;
@@ -100,17 +109,25 @@ export function usePortraitVision({
           const path = await snapshot.saveToTemporaryFileAsync('jpg', 62);
           const pose = await detectPoseFromImage(path);
           let embedding = embeddingRef.current;
-          if (wantSceneRef.current) {
+          let lastSceneAt = lastSceneEncodeAtRef.current;
+          const now = Date.now();
+          const sceneDue =
+            wantSceneRef.current &&
+            (!embeddingRef.current || now - lastSceneEncodeAtRef.current >= sceneIntervalRef.current);
+          if (sceneDue) {
             const scene = await encodeSceneFromImage(path);
             if (scene.embedding) {
               embedding = scene.embedding;
               embeddingRef.current = scene.embedding;
+              lastSceneEncodeAtRef.current = now;
+              lastSceneAt = now;
             }
           }
           setState((current) => ({
             ...current,
             keypoints: pose.keypoints,
             sceneEmbedding: embedding,
+            lastSceneAt,
             statusText:
               current.poseReady || current.sceneReady
                 ? pose.keypoints

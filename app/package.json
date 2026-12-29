@@ -11,7 +11,7 @@
     "ios": "expo start --dev-client",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/camera/horizon.test.ts src/engine/hysteresis.test.ts src/engine/landscape.test.ts src/engine/landscapeFsm.test.ts src/engine/portrait.test.ts src/engine/portraitFsm.test.ts src/storage/parseTemplates.test.ts src/vision/poseRetriever.test.ts",
+    "test": "tsx --test src/camera/horizon.test.ts src/engine/hysteresis.test.ts src/engine/landscape.test.ts src/engine/landscapeFsm.test.ts src/engine/portrait.test.ts src/engine/portraitFsm.test.ts src/storage/parseTemplates.test.ts src/vision/poseRetriever.test.ts src/vision/sceneChange.test.ts",
     "fetch-models": "node scripts/fetch-models.mjs"
   },
   "dependencies": {
