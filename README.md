@@ -1,2 +1,92 @@
-# frameline
-定格线（FrameLine）：基于端侧视觉的实时风景构图与人像姿势虚线引导相机
+# 定格线（FrameLine）
+
+实时构图与姿势引导相机。举起手机后，用端侧视觉校正机位与构图，并在人像场景给出姿势虚线引导；快门全程不锁定，保存干净原图。
+
+- 产品需求：[docs/PRD.md](docs/PRD.md)
+- v1 技术实现：[docs/TECH_DESIGN.md](docs/TECH_DESIGN.md)
+- v1.5 模型训练与数据方案：[docs/MODEL_TRAINING.md](docs/MODEL_TRAINING.md)
+
+## 仓库结构
+
+```text
+frameline/
+├── app/                     # React Native (TypeScript) + Expo Dev Client 移动端
+│   └── src/
+│       ├── camera/          # VisionCamera 控制层（对焦 / 曝光 / 焦段 / 抽帧）
+│       ├── vision/          # MediaPipe / ONNX Runtime 端侧推理与抽象接口
+│       ├── engine/          # 两步引导状态机、构图规则与滞回防闪烁
+│       ├── overlay/         # React Native Skia 虚线轮廓与方向箭头
+│       ├── storage/         # SQLite 模板库与内置资源加载
+│       ├── services/        # P1 OpenAI 兼容协议按需点评客户端
+│       └── types/           # TemplateSpec、GuidanceState、v1.5 模型接口
+├── tools/                   # Python 离线建库脚本
+│   ├── raw_photos/          # Unsplash / Pexels 或个人样片（原图不入库）
+│   ├── output/              # 生成的 SQLite / JSON 模板包
+│   ├── build_templates.py
+│   └── requirements.txt
+└── docs/                    # PRD、技术实现方案与模型训练方案
+```
+
+## 开发流程
+
+日常在 **Windows** 上开发，用 USB 连接 **Android 真机** 做本地热调试；验收后再通过 Expo **EAS Build** 云端打 iOS 包，安装到主力 iPhone。
+
+VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。
+
+### 1. 安装依赖
+
+```bash
+cd app
+npm install
+```
+
+### 2. Android USB 真机调试
+
+1. 手机打开开发者选项与 USB 调试，用数据线连上 Windows 电脑。
+2. 确认设备在线：`adb devices`
+3. 首次或原生依赖变更后，编译并安装 Dev Client：
+
+```bash
+cd app
+npx expo run:android --device
+```
+
+4. 之后只改 TypeScript / JavaScript 时，启动开发服务即可热更新：
+
+```bash
+npx expo start --dev-client
+```
+
+### 3. EAS Build 打 iOS 包
+
+Windows 无法本地编译 iOS。登录 Expo 账号后走云端构建：
+
+```bash
+cd app
+npx eas-cli login
+npx eas-cli build --platform ios --profile development
+```
+
+把生成的开发包安装到 iPhone 后，同样用 `npx expo start --dev-client` 连接调试。正式验收可用 `--profile preview` 或 `--profile production`。
+
+### 4. 离线生成内置模板
+
+把样片放进 `tools/raw_photos/`，安装 Python 依赖后运行建库脚本。详见 [tools/README.md](tools/README.md)。
+
+```bash
+cd tools
+python -m pip install -r requirements.txt
+python build_templates.py --input raw_photos --output output
+```
+
+## 文档
+
+| 文档 | 内容 |
+| :--- | :--- |
+| [docs/PRD.md](docs/PRD.md) | 产品定位、人像 / 风景模式、参考库与非功能要求 |
+| [docs/TECH_DESIGN.md](docs/TECH_DESIGN.md) | 五层架构、选型、两步状态机、SQLite Schema 与里程碑 |
+| [docs/MODEL_TRAINING.md](docs/MODEL_TRAINING.md) | v1.5 构图打分、姿势检索与 VLM 点评三条训练路线 |
+
+## 许可
+
+本仓库以 [Apache License 2.0](LICENSE) 发布。

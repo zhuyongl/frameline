@@ -1,0 +1,138 @@
+# --- OS ---
+.DS_Store
+.DS_Store?
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# --- Editors / IDEs ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.orig
+*.orig.*
+
+# --- Secrets / local env ---
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*.p12
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+
+# --- Node / JavaScript ---
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.pnpm-store/
+.npm/
+.yarn/
+.pnp.*
+*.tsbuildinfo
+.eslintcache
+.turbo/
+
+# --- Expo / React Native ---
+.expo/
+.expo-shared/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+*.jsbundle
+*.hbc
+.kotlin/
+
+# Generated native projects (Expo CNG / prebuild)
+app/android/
+app/ios/
+android/
+ios/
+
+# --- Android ---
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+local.properties
+.gradle/
+**/build/
+captures/
+.cxx/
+*.iml
+.externalNativeBuild/
+
+# --- iOS / Xcode ---
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+DerivedData/
+Pods/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+pip-log.txt
+pip-delete-this-directory.txt
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.eggs/
+dist-python/
+
+# --- Offline template builder ---
+# Keep directory placeholders; ignore dropped photos and generated bundles.
+tools/raw_photos/*
+!tools/raw_photos/.gitkeep
+tools/output/*
+!tools/output/.gitkeep
+
+# --- Large model weights ---
+*.onnx
+*.task
+*.pt
+*.pth
+*.tflite
+*.mlmodel
+*.ort
+*.safetensors
+*.ckpt
+*.weights
+*.bin
+
+# --- Logs / temp ---
+*.log
+tmp/
+temp/
+.cache/
