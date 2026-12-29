@@ -31,7 +31,7 @@ frameline/
 
 日常在 **Windows** 上开发，用 USB 连接 **Android 真机** 做本地热调试；验收后再通过 Expo **EAS Build** 云端打 iOS 包，安装到主力 iPhone。
 
-VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前 `main` 之后的 M1 已提供可用的基础相机：预览、焦段、对焦 / 曝光和原图保存。
+VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前 `main` 已提供 M1 基础相机；M2 在风景模式加入水平仪、主体 / 纯大风光分流和四种虚线构图。
 
 ### 1. 安装依赖
 
