@@ -22,11 +22,15 @@ React Native（TypeScript）+ Expo Dev Client 移动端工程。日常在 Window
 
 需要 Node.js 20+。原生相机能力必须使用 Dev Client，不能用 Expo Go。
 
+M1 已接入 VisionCamera v5：实时预览、0.5x / 1x / 2x / 3x 焦段、点按对焦、对焦框旁滑动调曝光、长按锁定 AE/AF、横竖屏布局，以及把干净原图保存到系统相册。
+
 ```bash
 npm install
 npx expo run:android --device
 npx expo start --dev-client
 ```
+
+Windows 上请先打开手机的开发者选项和 USB 调试，用 `adb devices` 确认设备在线。首次安装或原生依赖变更后需要重新执行 `npx expo run:android --device`。
 
 类型检查：
 
