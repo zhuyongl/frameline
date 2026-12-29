@@ -1,0 +1,33 @@
+import type { ImageSourcePropType } from 'react-native';
+
+/** 内置模板参考小图。路径相对 app/assets/templates/thumbs。 */
+export const TEMPLATE_THUMBS: Record<string, ImageSourcePropType> = {
+  'cafe-01': require('../../assets/templates/thumbs/cafe-01.jpg'),
+  'cafe-02': require('../../assets/templates/thumbs/cafe-02.jpg'),
+  'cafe-03': require('../../assets/templates/thumbs/cafe-03.jpg'),
+  'cafe-04': require('../../assets/templates/thumbs/cafe-04.jpg'),
+  'cafe-05': require('../../assets/templates/thumbs/cafe-05.jpg'),
+  'cafe-06': require('../../assets/templates/thumbs/cafe-06.jpg'),
+  'cafe-07': require('../../assets/templates/thumbs/cafe-07.jpg'),
+  'night-01': require('../../assets/templates/thumbs/night-01.jpg'),
+  'night-02': require('../../assets/templates/thumbs/night-02.jpg'),
+  'night-03': require('../../assets/templates/thumbs/night-03.jpg'),
+  'night-04': require('../../assets/templates/thumbs/night-04.jpg'),
+  'night-05': require('../../assets/templates/thumbs/night-05.jpg'),
+  'night-06': require('../../assets/templates/thumbs/night-06.jpg'),
+  'night-07': require('../../assets/templates/thumbs/night-07.jpg'),
+  'outdoor-01': require('../../assets/templates/thumbs/outdoor-01.jpg'),
+  'outdoor-02': require('../../assets/templates/thumbs/outdoor-02.jpg'),
+  'outdoor-03': require('../../assets/templates/thumbs/outdoor-03.jpg'),
+  'outdoor-04': require('../../assets/templates/thumbs/outdoor-04.jpg'),
+  'outdoor-05': require('../../assets/templates/thumbs/outdoor-05.jpg'),
+  'outdoor-06': require('../../assets/templates/thumbs/outdoor-06.jpg'),
+  'outdoor-07': require('../../assets/templates/thumbs/outdoor-07.jpg'),
+  'street-01': require('../../assets/templates/thumbs/street-01.jpg'),
+  'street-02': require('../../assets/templates/thumbs/street-02.jpg'),
+  'street-03': require('../../assets/templates/thumbs/street-03.jpg'),
+  'street-04': require('../../assets/templates/thumbs/street-04.jpg'),
+  'street-05': require('../../assets/templates/thumbs/street-05.jpg'),
+  'street-06': require('../../assets/templates/thumbs/street-06.jpg'),
+  'street-07': require('../../assets/templates/thumbs/street-07.jpg'),
+};

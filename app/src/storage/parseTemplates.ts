@@ -1,0 +1,142 @@
+import {
+  POSE_KEYPOINT_COUNT,
+  SCENE_EMBEDDING_DIM,
+  type FramingKind,
+  type PoseKeypoint,
+  type PoseSpec,
+  type PostureKind,
+  type TemplateSpec,
+} from '../types';
+
+const FRAMING_KINDS: FramingKind[] = ['env', 'full', 'half', 'closeup'];
+const POSTURE_KINDS: PostureKind[] = ['stand', 'sit'];
+
+export class TemplateLoadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TemplateLoadError';
+  }
+}
+
+function asFiniteNumber(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TemplateLoadError(`${field} 必须是有限数值`);
+  }
+  return value;
+}
+
+function parseKeypoint(raw: unknown, index: number): PoseKeypoint {
+  if (!raw || typeof raw !== 'object') {
+    throw new TemplateLoadError(`关键点 #${index} 无效`);
+  }
+  const point = raw as Record<string, unknown>;
+  return {
+    x: asFiniteNumber(point.x, `关键点 #${index}.x`),
+    y: asFiniteNumber(point.y, `关键点 #${index}.y`),
+    z: asFiniteNumber(point.z, `关键点 #${index}.z`),
+    visibility: asFiniteNumber(point.visibility, `关键点 #${index}.visibility`),
+  };
+}
+
+function parsePoseSpec(raw: unknown, templateId: string): PoseSpec {
+  if (!raw || typeof raw !== 'object') {
+    throw new TemplateLoadError(`${templateId} 缺少姿势层`);
+  }
+  const pose = raw as Record<string, unknown>;
+  if (!Array.isArray(pose.keypoints) || pose.keypoints.length !== POSE_KEYPOINT_COUNT) {
+    throw new TemplateLoadError(`${templateId} 必须包含 ${POSE_KEYPOINT_COUNT} 个关键点`);
+  }
+  if (typeof pose.contourSvgPath !== 'string' || !pose.contourSvgPath.startsWith('M ')) {
+    throw new TemplateLoadError(`${templateId} 轮廓路径无效`);
+  }
+  return {
+    keypoints: pose.keypoints.map((item, index) => parseKeypoint(item, index)),
+    contourSvgPath: pose.contourSvgPath,
+  };
+}
+
+function parseEmbedding(raw: unknown, templateId: string): Float32Array {
+  if (!Array.isArray(raw) || raw.length !== SCENE_EMBEDDING_DIM) {
+    throw new TemplateLoadError(`${templateId} 场景向量必须是 ${SCENE_EMBEDDING_DIM} 维`);
+  }
+  const embedding = new Float32Array(SCENE_EMBEDDING_DIM);
+  let sumSquares = 0;
+  for (let i = 0; i < SCENE_EMBEDDING_DIM; i += 1) {
+    const value = asFiniteNumber(raw[i], `${templateId}.bgEmbedding[${i}]`);
+    embedding[i] = value;
+    sumSquares += value * value;
+  }
+  const norm = Math.sqrt(sumSquares);
+  if (norm < 1e-6) {
+    throw new TemplateLoadError(`${templateId} 场景向量不能是全零`);
+  }
+  if (Math.abs(norm - 1) > 1e-2) {
+    for (let i = 0; i < SCENE_EMBEDDING_DIM; i += 1) {
+      embedding[i] = (embedding[i] ?? 0) / norm;
+    }
+  }
+  return embedding;
+}
+
+export function parseTemplateSpec(raw: unknown): TemplateSpec {
+  if (!raw || typeof raw !== 'object') {
+    throw new TemplateLoadError('模板记录无效');
+  }
+  const record = raw as Record<string, unknown>;
+  if (typeof record.id !== 'string' || !record.id) {
+    throw new TemplateLoadError('模板缺少 id');
+  }
+  if (record.source !== 'builtin' && record.source !== 'user') {
+    throw new TemplateLoadError(`${record.id} source 非法`);
+  }
+  if (record.mode !== 'portrait' && record.mode !== 'landscape') {
+    throw new TemplateLoadError(`${record.id} mode 非法`);
+  }
+  if (!FRAMING_KINDS.includes(record.framing as FramingKind)) {
+    throw new TemplateLoadError(`${record.id} framing 非法`);
+  }
+  if (record.posture !== null && !POSTURE_KINDS.includes(record.posture as PostureKind)) {
+    throw new TemplateLoadError(`${record.id} posture 非法`);
+  }
+  if (!Array.isArray(record.tags) || !record.tags.every((tag) => typeof tag === 'string')) {
+    throw new TemplateLoadError(`${record.id} tags 非法`);
+  }
+  if (typeof record.thumbUri !== 'string' || !record.thumbUri) {
+    throw new TemplateLoadError(`${record.id} 缺少参考小图`);
+  }
+  const framingRaw = record.framingSpec;
+  if (!framingRaw || typeof framingRaw !== 'object') {
+    throw new TemplateLoadError(`${record.id} 缺少构图参数`);
+  }
+  const framing = framingRaw as Record<string, unknown>;
+  const poseSpec =
+    record.mode === 'landscape' ? null : parsePoseSpec(record.poseSpec, record.id);
+
+  return {
+    id: record.id,
+    source: record.source,
+    mode: record.mode,
+    framing: record.framing as FramingKind,
+    posture: (record.posture as PostureKind | null) ?? null,
+    tags: record.tags as string[],
+    isPinned: Boolean(record.isPinned),
+    isHidden: Boolean(record.isHidden),
+    thumbUri: record.thumbUri,
+    bgEmbedding: parseEmbedding(record.bgEmbedding, record.id),
+    framingSpec: {
+      cx: asFiniteNumber(framing.cx, `${record.id}.cx`),
+      cy: asFiniteNumber(framing.cy, `${record.id}.cy`),
+      heightRatio: asFiniteNumber(framing.heightRatio, `${record.id}.heightRatio`),
+      headroom: asFiniteNumber(framing.headroom, `${record.id}.headroom`),
+      recommendedZoom: asFiniteNumber(framing.recommendedZoom, `${record.id}.recommendedZoom`),
+    },
+    poseSpec,
+  };
+}
+
+export function parseTemplateBundle(raw: unknown): TemplateSpec[] {
+  if (!Array.isArray(raw)) {
+    throw new TemplateLoadError('模板包必须是数组');
+  }
+  return raw.map((item) => parseTemplateSpec(item)).filter((item) => !item.isHidden);
+}

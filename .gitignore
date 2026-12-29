@@ -58,8 +58,8 @@ expo-env.d.ts
 # Generated native projects (Expo CNG / prebuild)
 app/android/
 app/ios/
-android/
-ios/
+/android/
+/ios/
 
 # --- Android ---
 *.apk

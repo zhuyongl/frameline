@@ -1,7 +1,16 @@
 /**
  * 本地存储层入口。
- * SQLite 保存模板元数据与 512d Float32 场景向量。
+ * M3 从内置 JSON 包装载 28 个人像模板、512d 场景向量与参考小图。
  */
 export type { TemplateSpec } from '../types';
+export {
+  builtinTemplateById,
+  groupedBuiltinTemplates,
+  loadBuiltinPortraitTemplates,
+  thumbSourceFor,
+} from './builtinTemplates';
+export { parseTemplateBundle, parseTemplateSpec, TemplateLoadError } from './parseTemplates';
+export { PORTRAIT_SCENES, sceneIdFromTags, sceneLabel, type PortraitSceneId } from './scenes';
+export { TEMPLATE_THUMBS } from './thumbs';
 
 export const STORAGE_MODULE = 'storage' as const;

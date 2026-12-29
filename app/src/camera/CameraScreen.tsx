@@ -28,7 +28,8 @@ import {
 
 import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
 import { useLandscapeGuidance } from '../engine/useLandscapeGuidance';
-import { LandscapeOverlay } from '../overlay';
+import { usePortraitGuidance } from '../engine/usePortraitGuidance';
+import { LandscapeOverlay, PortraitHud, PortraitOverlay, usePortraitHudState } from '../overlay';
 import type { CaptureMode } from '../types';
 import { routeLandscapeScene } from '../vision/subjectRoute';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
@@ -142,6 +143,9 @@ export function CameraScreen() {
   const [thumbnailUri, setThumbnailUri] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [manualPortraitTemplateId, setManualPortraitTemplateId] = useState<string | null>(null);
+  const portraitHud = usePortraitHudState();
 
   const modeRef = useRef(mode);
   const exposureBiasRef = useRef(exposureBias);
@@ -158,6 +162,16 @@ export function CameraScreen() {
     template: landscapeTemplate,
     guidesEnabled,
     appActive,
+  });
+  const portraitGuidance = usePortraitGuidance({
+    mode,
+    guidesEnabled,
+    appActive,
+    cameraRef,
+    cameraReady,
+    currentZoom: displayZoom,
+    lockedSubject,
+    manualTemplateId: manualPortraitTemplateId,
   });
   const landscapeScene = routeLandscapeScene(mode, lockedSubject);
 
@@ -462,6 +476,7 @@ export function CameraScreen() {
 
   const onCameraStarted = () => {
     cameraReadyRef.current = true;
+    setCameraReady(true);
     const controller = cameraRef.current?.controller;
     refreshControllerState(controller);
     if (!controller) {
@@ -475,6 +490,7 @@ export function CameraScreen() {
 
   const onCameraStopped = () => {
     cameraReadyRef.current = false;
+    setCameraReady(false);
   };
 
   const onSelectMode = (nextMode: CaptureMode) => {
@@ -482,6 +498,10 @@ export function CameraScreen() {
     void saveCaptureMode(nextMode);
     if (nextMode !== 'landscape') {
       setLockedSubject((current) => (current?.mode === 'landscape' ? null : current));
+    }
+    if (nextMode !== 'portrait') {
+      setLockedSubject((current) => (current?.mode === 'portrait' ? null : current));
+      setManualPortraitTemplateId(null);
     }
   };
 
@@ -608,6 +628,51 @@ export function CameraScreen() {
           }
         />
       ) : null}
+      {mode === 'portrait' ? (
+        <>
+          <PortraitOverlay
+            width={previewSize.width}
+            height={previewSize.height}
+            rollDeg={portraitGuidance.rollDeg}
+            template={portraitGuidance.template}
+            step1={portraitGuidance.step1}
+            step2={portraitGuidance.step2}
+            visible={portraitGuidance.guidesVisible}
+            alignedVisual={portraitGuidance.alignedVisual}
+            fading={portraitGuidance.fading}
+            showSilhouette={portraitGuidance.showSilhouette}
+            hint={
+              portraitGuidance.snapshot.step?.message ??
+              portraitGuidance.statusText
+            }
+            direction={
+              portraitGuidance.snapshot.step?.satisfied
+                ? null
+                : (portraitGuidance.snapshot.step?.direction ?? null)
+            }
+          />
+          <PortraitHud
+            template={portraitGuidance.template}
+            collapsed={portraitHud.collapsed}
+            inspecting={portraitHud.inspecting}
+            pickerOpen={portraitHud.pickerOpen}
+            onToggleCollapsed={portraitHud.toggleCollapsed}
+            onInspect={portraitHud.inspect}
+            onCloseInspect={portraitHud.closeInspect}
+            onOpenPicker={portraitHud.openPicker}
+            onClosePicker={portraitHud.closePicker}
+            onCycle={portraitGuidance.cycleTemplate}
+            onSelect={(id) => {
+              setManualPortraitTemplateId(id);
+              portraitGuidance.selectTemplate(id);
+            }}
+            onReRecommend={() => {
+              setManualPortraitTemplateId(null);
+              portraitGuidance.reRecommend();
+            }}
+          />
+        </>
+      ) : null}
       {focus ? (
         <FocusReticle
           focus={focus}
@@ -651,10 +716,13 @@ export function CameraScreen() {
           ) : null}
           {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
         </View>
-      ) : focus?.locked ? (
-        <Text style={styles.lockBadge}>AE/AF 锁定</Text>
       ) : (
-        <View />
+        <View style={styles.landscapeTools}>
+          <Pressable onPress={() => setGuidesEnabled((current) => !current)} style={styles.toolChip}>
+            <Text style={styles.toolChipText}>{guidesEnabled ? '隐藏辅助' : '显示辅助'}</Text>
+          </Pressable>
+          {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
+        </View>
       )}
     </View>
   );
