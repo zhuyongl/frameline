@@ -31,7 +31,7 @@ frameline/
 
 日常在 **Windows** 上开发，用 USB 连接 **Android 真机** 做本地热调试；验收后再通过 Expo **EAS Build** 云端打 iOS 包，安装到主力 iPhone。
 
-VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前 `main` 已提供 M1 基础相机；M2 在风景模式加入水平仪、主体 / 纯大风光分流和四种虚线构图。
+VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前已具备 M1 基础相机、M2 风景引导，以及 M3 人像构图与姿势引导。
 
 ### 1. 安装依赖
 
@@ -44,10 +44,12 @@ npm install
 
 1. 手机打开开发者选项与 USB 调试，用数据线连上 Windows 电脑。
 2. 确认设备在线：`adb devices`
-3. 首次或原生依赖变更后，编译并安装 Dev Client：
+3. 首次或原生依赖变更后，编译并安装 Dev Client。M3 建议先下载端侧模型：
 
 ```bash
 cd app
+npm install
+npm run fetch-models
 npx expo run:android --device
 ```
 
