@@ -5,5 +5,6 @@
 export { CameraScreen } from './CameraScreen';
 export type { FocusIndicatorState, LockedSubjectPoint, NormalizedPoint, ZoomPreset } from './types';
 export { ZOOM_PRESETS } from './types';
+export { computeHorizonRoll, isHorizonLevel } from './horizon';
 
 export const CAMERA_MODULE = 'camera' as const;

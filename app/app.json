@@ -43,6 +43,12 @@
           "savePhotosPermission": "定格线需要把拍摄的原图保存到相册。",
           "granularPermissions": ["photo"]
         }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "定格线需要使用设备运动传感器校正画面水平。"
+        }
       ]
     ]
   }

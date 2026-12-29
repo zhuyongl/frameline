@@ -26,7 +26,11 @@ import {
   type MeteringMode,
 } from 'react-native-vision-camera';
 
+import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
+import { useLandscapeGuidance } from '../engine/useLandscapeGuidance';
+import { LandscapeOverlay } from '../overlay';
 import type { CaptureMode } from '../types';
+import { routeLandscapeScene } from '../vision/subjectRoute';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
 import { normalizeExposureBias } from './exposure';
 import {
@@ -36,7 +40,12 @@ import {
   savePhotoToLibrary,
   toFileUri,
 } from './media';
-import { loadCaptureMode, saveCaptureMode } from './persist';
+import {
+  loadCaptureMode,
+  loadLandscapeTemplate,
+  saveCaptureMode,
+  saveLandscapeTemplate,
+} from './persist';
 import type { FocusIndicatorState, LockedSubjectPoint } from './types';
 import {
   clamp,
@@ -94,6 +103,7 @@ export function CameraScreen() {
 
   const cameraRef = useRef<CameraRef>(null);
   const previewSizeRef = useRef<ViewSize>({ width: 1, height: 1 });
+  const [previewSize, setPreviewSize] = useState<ViewSize>({ width: 1, height: 1 });
   const touchRef = useRef<TouchSession | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -118,6 +128,8 @@ export function CameraScreen() {
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [mode, setMode] = useState<CaptureMode>('portrait');
   const [modeReady, setModeReady] = useState(false);
+  const [landscapeTemplate, setLandscapeTemplate] = useState<LandscapeTemplateId>('thirds');
+  const [guidesEnabled, setGuidesEnabled] = useState(true);
   const [libraryGranted, setLibraryGranted] = useState<boolean | null>(null);
   const [libraryDeniedMessage, setLibraryDeniedMessage] = useState<string | null>(null);
   const [nativeZoom, setNativeZoom] = useState(1);
@@ -139,6 +151,15 @@ export function CameraScreen() {
   exposureBiasRef.current = exposureBias;
   exposureRangeRef.current = exposureRange;
   focusRef.current = focus;
+
+  const landscapeGuidance = useLandscapeGuidance({
+    mode,
+    lockedSubject,
+    template: landscapeTemplate,
+    guidesEnabled,
+    appActive,
+  });
+  const landscapeScene = routeLandscapeScene(mode, lockedSubject);
 
   const clearLongPressTimer = () => {
     if (longPressTimerRef.current) {
@@ -384,8 +405,9 @@ export function CameraScreen() {
   }, []);
 
   useEffect(() => {
-    void loadCaptureMode().then((stored) => {
-      setMode(stored);
+    void Promise.all([loadCaptureMode(), loadLandscapeTemplate()]).then(([storedMode, storedTemplate]) => {
+      setMode(storedMode);
+      setLandscapeTemplate(storedTemplate);
       setModeReady(true);
     });
   }, []);
@@ -430,10 +452,12 @@ export function CameraScreen() {
   }, []);
 
   const onPreviewLayout = (event: LayoutChangeEvent) => {
-    previewSizeRef.current = {
+    const nextSize = {
       width: event.nativeEvent.layout.width,
       height: event.nativeEvent.layout.height,
     };
+    previewSizeRef.current = nextSize;
+    setPreviewSize(nextSize);
   };
 
   const onCameraStarted = () => {
@@ -456,6 +480,18 @@ export function CameraScreen() {
   const onSelectMode = (nextMode: CaptureMode) => {
     setMode(nextMode);
     void saveCaptureMode(nextMode);
+    if (nextMode !== 'landscape') {
+      setLockedSubject((current) => (current?.mode === 'landscape' ? null : current));
+    }
+  };
+
+  const onSelectLandscapeTemplate = (nextTemplate: LandscapeTemplateId) => {
+    setLandscapeTemplate(nextTemplate);
+    void saveLandscapeTemplate(nextTemplate);
+  };
+
+  const onClearLockedSubject = () => {
+    setLockedSubject(null);
   };
 
   const onCapture = async () => {
@@ -555,6 +591,23 @@ export function CameraScreen() {
         onError={handleCameraError}
       />
       <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
+      {mode === 'landscape' ? (
+        <LandscapeOverlay
+          width={previewSize.width}
+          height={previewSize.height}
+          rollDeg={landscapeGuidance.rollDeg}
+          evalResult={landscapeGuidance.evalResult}
+          visible={landscapeGuidance.guidesVisible}
+          alignedVisual={landscapeGuidance.alignedVisual}
+          fading={landscapeGuidance.fading}
+          hint={landscapeGuidance.snapshot.step?.message ?? null}
+          direction={
+            landscapeGuidance.snapshot.step?.satisfied
+              ? null
+              : (landscapeGuidance.snapshot.step?.direction ?? null)
+          }
+        />
+      ) : null}
       {focus ? (
         <FocusReticle
           focus={focus}
@@ -586,7 +639,23 @@ export function CameraScreen() {
     >
       <Text style={styles.brand}>定格线</Text>
       <Text style={styles.modeBadge}>{modeLabel}</Text>
-      {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : <View />}
+      {mode === 'landscape' ? (
+        <View style={styles.landscapeTools}>
+          <Pressable onPress={() => setGuidesEnabled((current) => !current)} style={styles.toolChip}>
+            <Text style={styles.toolChipText}>{guidesEnabled ? '隐藏辅助' : '显示辅助'}</Text>
+          </Pressable>
+          {landscapeScene === 'subject' ? (
+            <Pressable onPress={onClearLockedSubject} style={styles.toolChip}>
+              <Text style={styles.toolChipText}>清除主体</Text>
+            </Pressable>
+          ) : null}
+          {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
+        </View>
+      ) : focus?.locked ? (
+        <Text style={styles.lockBadge}>AE/AF 锁定</Text>
+      ) : (
+        <View />
+      )}
     </View>
   );
 
@@ -602,6 +671,25 @@ export function CameraScreen() {
         },
       ]}
     >
+      {mode === 'landscape' && landscapeScene === 'subject' ? (
+        <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
+          {LANDSCAPE_TEMPLATES.map((item) => {
+            const selected = landscapeTemplate === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => onSelectLandscapeTemplate(item.id)}
+                style={[styles.zoomChip, selected && styles.zoomChipSelected]}
+              >
+                <Text style={[styles.zoomChipText, selected && styles.zoomChipTextSelected]}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
       <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
         {availableZooms.map((preset) => {
           const selected = Math.abs(displayZoom - preset) < 0.08;
@@ -768,6 +856,22 @@ const styles = StyleSheet.create({
   lockBadge: {
     color: '#F2C14E',
     fontSize: 12,
+  },
+  landscapeTools: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  toolChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: '#1C1C1C',
+  },
+  toolChipText: {
+    color: '#F5F5F5',
+    fontSize: 12,
+    fontWeight: '600',
   },
   preview: {
     flex: 1,
