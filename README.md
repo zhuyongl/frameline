@@ -76,8 +76,10 @@ npx eas-cli build --platform ios --profile development
 ```bash
 cd tools
 python -m pip install -r requirements.txt
-python build_templates.py --input raw_photos --output output
+python build_templates.py --input raw_photos --output output --source user
 ```
+
+Windows 批量导入个人照片时，把 `--input` 换成自己的文件夹即可，详见 [tools/README.md](tools/README.md)。内置 20~30 个人像模板在 `app/assets/templates/`。
 
 ## 文档
 

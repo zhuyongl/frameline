@@ -117,6 +117,7 @@ tools/raw_photos/*
 !tools/raw_photos/.gitkeep
 tools/output/*
 !tools/output/.gitkeep
+tools/.cache/
 
 # --- Large model weights ---
 *.onnx
