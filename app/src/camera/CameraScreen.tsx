@@ -27,6 +27,8 @@ import {
 } from 'react-native-vision-camera';
 
 import type { CaptureMode } from '../types';
+import { isTransientCameraError, toUserCameraMessage } from './errors';
+import { normalizeExposureBias } from './exposure';
 import {
   getPhotoLibraryPermission,
   isMediaLibraryGranted,
@@ -48,6 +50,7 @@ const LONG_PRESS_MS = 420;
 const TAP_SLOP = 14;
 const EV_HIT_RADIUS = 96;
 const FOCUS_BOX = 72;
+const BANNER_MS = 2800;
 
 interface ViewSize {
   width: number;
@@ -94,7 +97,11 @@ export function CameraScreen() {
   const touchRef = useRef<TouchSession | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const capturingRef = useRef(false);
+  const cameraReadyRef = useRef(false);
+  const pendingExposureRef = useRef<number | null>(null);
+  const exposureInFlightRef = useRef(false);
 
   const { hasPermission, requestPermission, canRequestPermission, status } = useCameraPermission();
   const preferredDevice = useCameraDevice('back', {
@@ -113,7 +120,6 @@ export function CameraScreen() {
   const [modeReady, setModeReady] = useState(false);
   const [libraryGranted, setLibraryGranted] = useState<boolean | null>(null);
   const [libraryDeniedMessage, setLibraryDeniedMessage] = useState<string | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
   const [nativeZoom, setNativeZoom] = useState(1);
   const [displayZoom, setDisplayZoom] = useState(1);
   const [availableZooms, setAvailableZooms] = useState<number[]>([1]);
@@ -141,6 +147,27 @@ export function CameraScreen() {
     }
   };
 
+  const showBanner = useCallback((message: string) => {
+    setBanner(message);
+    if (hideBannerTimerRef.current) {
+      clearTimeout(hideBannerTimerRef.current);
+    }
+    hideBannerTimerRef.current = setTimeout(() => {
+      setBanner(null);
+      hideBannerTimerRef.current = null;
+    }, BANNER_MS);
+  }, []);
+
+  const handleCameraError = useCallback(
+    (error: Error) => {
+      if (isTransientCameraError(error)) {
+        return;
+      }
+      showBanner(toUserCameraMessage(error, '相机暂时无法完成这次操作，请再试一次'));
+    },
+    [showBanner],
+  );
+
   const scheduleHideFocus = (locked: boolean) => {
     if (hideFocusTimerRef.current) {
       clearTimeout(hideFocusTimerRef.current);
@@ -161,11 +188,13 @@ export function CameraScreen() {
     const range = displayZoomRange(controller);
     const presets = supportedZoomPresets(range.min, range.max);
     setAvailableZooms(presets.length > 0 ? presets : [clamp(1, range.min, range.max)]);
-    setExposureRange({
+    const nextExposureRange = {
       min: controller.device.minExposureBias,
       max: controller.device.maxExposureBias,
       supported: controller.device.supportsExposureBias,
-    });
+    };
+    exposureRangeRef.current = nextExposureRange;
+    setExposureRange(nextExposureRange);
   }, []);
 
   const applyDisplayZoom = useCallback(
@@ -178,32 +207,50 @@ export function CameraScreen() {
       const nextNative = nativeZoomForDisplay(controller, nextDisplayZoom);
       setNativeZoom(nextNative);
       setDisplayZoom(nextDisplayZoom);
-      try {
-        await controller.setZoom(nextNative);
-      } catch (error) {
-        setBanner(error instanceof Error ? error.message : '当前焦段不可用');
-      }
     },
     [],
   );
 
-  const applyExposure = useCallback(async (nextBias: number) => {
-    const range = exposureRangeRef.current;
-    if (!range.supported) {
+  const flushExposure = useCallback(async () => {
+    if (exposureInFlightRef.current) {
       return;
     }
-    const clamped = clamp(nextBias, range.min, range.max);
-    setExposureBias(clamped);
     const controller = cameraRef.current?.controller;
-    if (!controller) {
+    if (!controller || !cameraReadyRef.current) {
       return;
     }
+
+    exposureInFlightRef.current = true;
     try {
-      await controller.setExposureBias(clamped);
-    } catch (error) {
-      setBanner(error instanceof Error ? error.message : '曝光补偿调节失败');
+      while (pendingExposureRef.current != null) {
+        const nextBias = pendingExposureRef.current;
+        pendingExposureRef.current = null;
+        try {
+          await controller.setExposureBias(nextBias);
+        } catch (error) {
+          if (!isTransientCameraError(error)) {
+            showBanner(toUserCameraMessage(error, '曝光补偿调节失败'));
+          }
+        }
+      }
+    } finally {
+      exposureInFlightRef.current = false;
     }
-  }, []);
+  }, [showBanner]);
+
+  const applyExposure = useCallback(
+    (nextBias: number) => {
+      const range = exposureRangeRef.current;
+      if (!range.supported) {
+        return;
+      }
+      const normalized = normalizeExposureBias(nextBias, range);
+      setExposureBias(normalized);
+      pendingExposureRef.current = normalized;
+      void flushExposure();
+    },
+    [flushExposure],
+  );
 
   const focusAt = useCallback(
     async (viewX: number, viewY: number, locked: boolean) => {
@@ -243,7 +290,9 @@ export function CameraScreen() {
           }
         }
       } catch (error) {
-        setBanner(error instanceof Error ? error.message : '对焦失败，请再点一次画面');
+        if (!isTransientCameraError(error)) {
+          showBanner(toUserCameraMessage(error, '对焦失败，请再点一次画面'));
+        }
       }
     },
     [],
@@ -304,9 +353,9 @@ export function CameraScreen() {
             return;
           }
           session.adjustingExposure = true;
-          const span = Math.max(range.max - range.min, 0.1);
+          const span = Math.max(range.max - range.min, 1);
           const nextBias = session.startExposure + (-dy / 180) * span;
-          void applyExposure(nextBias);
+          applyExposure(nextBias);
         },
         onPanResponderRelease: () => {
           const session = touchRef.current;
@@ -374,6 +423,9 @@ export function CameraScreen() {
       if (hideFocusTimerRef.current) {
         clearTimeout(hideFocusTimerRef.current);
       }
+      if (hideBannerTimerRef.current) {
+        clearTimeout(hideBannerTimerRef.current);
+      }
     };
   }, []);
 
@@ -385,6 +437,7 @@ export function CameraScreen() {
   };
 
   const onCameraStarted = () => {
+    cameraReadyRef.current = true;
     const controller = cameraRef.current?.controller;
     refreshControllerState(controller);
     if (!controller) {
@@ -393,6 +446,11 @@ export function CameraScreen() {
     const range = displayZoomRange(controller);
     const startZoom = clamp(1, range.min, range.max);
     void applyDisplayZoom(startZoom);
+    void flushExposure();
+  };
+
+  const onCameraStopped = () => {
+    cameraReadyRef.current = false;
   };
 
   const onSelectMode = (nextMode: CaptureMode) => {
@@ -407,6 +465,10 @@ export function CameraScreen() {
     capturingRef.current = true;
     setCapturing(true);
     setBanner(null);
+    if (hideBannerTimerRef.current) {
+      clearTimeout(hideBannerTimerRef.current);
+      hideBannerTimerRef.current = null;
+    }
     try {
       const photo = await photoOutput.capturePhotoToFile({ flashMode: 'off' }, {});
       const fileUri = toFileUri(photo.filePath);
@@ -420,15 +482,15 @@ export function CameraScreen() {
       }
       if (!granted) {
         setLibraryDeniedMessage('没有相册权限，这张照片还没保存到系统相册。');
-        setBanner('照片已拍下，但需要相册权限才能保存。');
+        showBanner('照片已拍下，但需要相册权限才能保存。');
         return;
       }
 
       await savePhotoToLibrary(fileUri);
       setLibraryDeniedMessage(null);
-      setBanner('已保存干净原图');
+      showBanner('已保存干净原图');
     } catch (error) {
-      setBanner(error instanceof Error ? error.message : '拍照失败，请再试一次');
+      showBanner(toUserCameraMessage(error, '拍照失败，请再试一次'));
     } finally {
       capturingRef.current = false;
       setCapturing(false);
@@ -472,7 +534,7 @@ export function CameraScreen() {
         title="找不到可用相机"
         body="这台设备没有可用的后置相机，暂时无法预览。"
         actionLabel="重试"
-        onPress={() => setCameraError(null)}
+        onPress={() => undefined}
       />
     );
   }
@@ -487,10 +549,10 @@ export function CameraScreen() {
         isActive={appActive}
         outputs={[photoOutput]}
         zoom={nativeZoom}
-        exposure={exposureBias}
         resizeMode="cover"
         onStarted={onCameraStarted}
-        onError={(error) => setCameraError(error.message)}
+        onStopped={onCameraStopped}
+        onError={handleCameraError}
       />
       <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
       {focus ? (
@@ -502,12 +564,9 @@ export function CameraScreen() {
       ) : null}
       {banner ? (
         <View style={styles.banner}>
-          <Text style={styles.bannerText}>{banner}</Text>
-        </View>
-      ) : null}
-      {cameraError ? (
-        <View style={styles.banner}>
-          <Text style={styles.bannerText}>{cameraError}</Text>
+          <Text style={styles.bannerText} numberOfLines={3}>
+            {banner}
+          </Text>
         </View>
       ) : null}
     </View>
