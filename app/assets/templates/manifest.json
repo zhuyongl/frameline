@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "schema": "TemplateSpec",
+  "count": 28,
+  "embeddingDim": 512,
+  "poseKeypointCount": 33,
+  "templatesFile": "templates.json",
+  "thumbsDir": "thumbs",
+  "source": "builtin",
+  "poseModel": "mediapipe-pose-landmarker-full",
+  "embeddingModel": "mobileclip-s0-vision-onnx",
+  "numPoses": 4,
+  "primaryStrategy": "largest_centered",
+  "zeroPersonPolicy": "landscape",
+  "portraitOnly": true,
+  "sceneCounts": {
+    "cafe": 7,
+    "night": 7,
+    "outdoor": 7,
+    "street": 7
+  },
+  "skipped": [],
+  "realPoseLandmarks": true,
+  "realMobileClipEmbeddings": true
+}

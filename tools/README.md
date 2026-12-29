@@ -2,33 +2,89 @@
 
 v1 用本目录的 Python 脚本，把 Unsplash / Pexels 免费样片或个人收藏照片处理成 App 可导入的模板包。实时引导仍全部在手机端完成，这里只做离线预处理。
 
+生成的 JSON 字段对齐 `app/src/types/template.ts` 里的 `TemplateSpec`，M3 人像模式可直接加载：
+
+- `templates.json`：模板数组，含 33 关键点、柔滑 SVG 轮廓、512d 场景向量、构图参数
+- `thumbs/`：左上角悬浮参考小图
+- `templates.db`：与 SQLite Schema 对齐的模板库
+- `manifest.json` / `people_report.json` / `build_report.json`：构建清单与多人检测报告
+
+内置通用人像库位于 `app/assets/templates/`，共覆盖街头、户外大景人像、咖啡馆/室内坐姿、夜景半身四类场景。样片来源见同目录 `attribution.json`。
+
 ## 放入样片
 
-把待处理图片丢进 `tools/raw_photos/`，支持常见后缀：`.jpg` `.jpeg` `.png` `.webp` `.bmp`。
+把待处理图片丢进任意本地文件夹，或默认的 `tools/raw_photos/`。支持 `.jpg` `.jpeg` `.png` `.webp` `.bmp`，会递归扫描子目录。
 
-- 内置库：挑选 20~30 张构图均衡的人像与风景样片。
-- 个人库：放入自己喜欢的照片；多人合照会默认锁定画面中心的主人物，无人像的照片会转成风景构图参考。
+- 内置库：挑选 20~30 张构图均衡的日常人像样片。
+- 个人库：放入自己喜欢的照片。多人合照会默认锁定「又大又靠近画面中心」的主人物；可用 `--primary-map` 改选。无人像的照片默认转成风景构图参考。
 
-`raw_photos/` 里的原图默认不提交到 Git，只保留 `.gitkeep`。
+`raw_photos/` 里的原图默认不提交到 Git，只保留 `.gitkeep`。模型权重（`.onnx` / `.task`）同样不入库。
 
 ## 安装依赖
 
-建议使用 Python 3.10+ 虚拟环境：
+建议 Python 3.10+。Windows 请打开「命令提示符」或 PowerShell：
 
-```bash
+```bat
 cd tools
 python -m venv .venv
-
-# Windows
 .venv\Scripts\activate
-
-# macOS / Linux
-source .venv/bin/activate
-
 python -m pip install -r requirements.txt
 ```
 
-`requirements.txt` 包含：`mediapipe`、`opencv-python`、`onnxruntime`、`pillow`、`numpy`。
+macOS / Linux：
+
+```bash
+cd tools
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+`requirements.txt` 包含：`mediapipe`、`opencv-python-headless`、`onnxruntime`、`pillow`、`numpy`、`pytest`。
+
+首次正式建库时，脚本会自动下载并缓存：
+
+- MediaPipe Pose Landmarker full：`pose_landmarker_full.task`
+- MobileCLIP-S0 图像编码器：`mobileclip_s0_vision.onnx`
+
+缓存目录默认是 `tools/.cache/models/`。下载失败会直接报错，**不会**静默写入全零向量。
+
+## Windows 批量导入个人照片
+
+把喜欢的照片放到例如 `D:\photos\refs`，然后：
+
+```bat
+cd /d D:\frameline\tools
+.venv\Scripts\activate
+python build_templates.py --input D:\photos\refs --output D:\frameline-user-pack --source user --format both
+```
+
+常用检查：
+
+```bat
+python build_templates.py --input D:\photos\refs --output D:\frameline-user-pack --dry-run
+python -m pytest tests
+```
+
+生成后查看：
+
+- `D:\frameline-user-pack\templates.json`
+- `D:\frameline-user-pack\thumbs\`
+- `D:\frameline-user-pack\people_report.json`：每张图检测到的人物框、面积、中心和默认主人物
+
+若某张合照选错了人，先看报告里的 `index`，再写一个覆盖文件，例如 `primary-map.json`：
+
+```json
+{
+  "family-01.jpg": 1
+}
+```
+
+然后重新运行：
+
+```bat
+python build_templates.py --input D:\photos\refs --output D:\frameline-user-pack --source user --primary-map primary-map.json
+```
 
 ## 运行建库脚本
 
@@ -41,37 +97,48 @@ python build_templates.py --input raw_photos --output output --dry-run
 正式生成 JSON + SQLite 模板包：
 
 ```bash
-python build_templates.py --input raw_photos --output output --format both
+python build_templates.py --input raw_photos --output output --format both --source user
+```
+
+重新生成内置库（需先下载样片，原图仍不入库）：
+
+```bash
+python fetch_builtin_photos.py
+python build_templates.py --input raw_photos --output ../app/assets/templates --format json --source builtin --portrait-only --meta builtin_sources.json
 ```
 
 常用参数：
 
 | 参数 | 说明 |
 | :--- | :--- |
-| `--input` | 样片目录，默认 `raw_photos` |
+| `--input` | 样片目录，默认 `raw_photos`，递归扫描 |
 | `--output` | 输出目录，默认 `output` |
 | `--format` | `json` / `sqlite` / `both`（默认 `both`） |
-| `--source` | 写入模板的 `source` 字段：`builtin` 或 `user` |
-| `--clip-model` | MobileCLIP-S0 图像编码器 ONNX 路径；缺省时写入零向量占位 |
-| `--pose-model` | MediaPipe Pose Landmarker `.task` 路径；缺省时尝试内置 Solutions API |
-| `--dry-run` | 只列出将处理的图片与路由计划，不写库 |
-
-生成物：
-
-- `output/templates.json`：可读的模板清单
-- `output/templates.db`：与 App 端 SQLite Schema 对齐的模板库
-- `output/thumbs/`：左上角参考小图
-
-把 `templates.db` 与 `thumbs/` 拷入 App 资源目录后，即可作为内置模板加载。
+| `--source` | `builtin` 或 `user`（默认 `user`） |
+| `--clip-model` | MobileCLIP-S0 ONNX 路径；缺省自动下载 |
+| `--pose-model` | Pose Landmarker `.task` 路径；缺省自动下载 full 模型 |
+| `--num-poses` | 最多检测人数，默认 4 |
+| `--min-confidence` | 姿态检测置信度，默认 0.3 |
+| `--primary-strategy` | `largest_centered` / `largest` / `centered` |
+| `--primary-map` | 按文件名覆盖主人物序号的 JSON |
+| `--zero-person` | `landscape`（默认，转风景参考）或 `skip` |
+| `--portrait-only` | 只保留人像模板，0 人照片写入报告并跳过 |
+| `--meta` | 场景元数据 JSON，用于写入 street/outdoor/cafe/night 标签 |
+| `--no-download-models` | 禁止自动下载；模型缺失则失败 |
+| `--dry-run` | 只列出将处理的图片，不写库 |
 
 ## 流水线阶段
 
-`build_templates.py` 按固定阶段处理每一张图：
+1. **加载图片**：扫描输入目录，按 EXIF 方向校正后读入 RGB。
+2. **检测人数并分流**：MediaPipe Tasks `PoseLandmarker`，`num_poses > 1`。`0` 人走风景构图参考或跳过；`1` 人走完整人像模板；`>1` 人按策略锁定主人物，并写出检测报告。
+3. **提取 33 关键点并平滑虚线轮廓**：输出归一化关键点；分割掩码经轮廓提取、多边形近似与 Chaikin 平滑后写成 SVG path。同时推断景别、头顶留白、推荐焦段和坐/站。
+4. **提取 512d MobileCLIP-S0 向量**：ONNX Runtime 跑图像编码器，按官方预处理缩放/中心裁剪到 256，L2 归一化后写入 `bgEmbedding`。
+5. **写出模板包**：JSON 使用 `TemplateSpec` 驼峰字段，便于 M3 直接加载。
 
-1. **加载图片**：扫描输入目录，用 Pillow / OpenCV 读入 RGB。
-2. **检测人数并分流**：统计画面中的人体。`0` 人走风景构图参考；`1` 人走完整人像模板；`>1` 人锁定中心主人物后仍按人像提取。
-3. **提取 33 关键点并平滑虚线轮廓**：MediaPipe Pose 输出归一化关键点；分割掩码经轮廓提取与平滑后写成 SVG path。
-4. **提取 512d MobileCLIP 向量**：用 ONNX Runtime 跑图像编码器，L2 归一化后写入 `bg_embedding`。
-5. **写出 SQLite / JSON 模板包**：字段对齐 [docs/TECH_DESIGN.md](../docs/TECH_DESIGN.md) 第四节。
+## 测试
 
-模型权重（`.onnx` / `.task` / `.pt`）体积大，不要提交到仓库。把文件放到本机后再通过 `--clip-model`、`--pose-model` 传入。
+```bash
+python -m pytest tests
+```
+
+单测覆盖多人主人物选择、0 人分流、关键点归一化、L2 向量和 `TemplateSpec` 字段校验，不依赖下载模型。
