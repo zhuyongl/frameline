@@ -13,6 +13,8 @@
       "bundleIdentifier": "com.frameline.app",
       "infoPlist": {
         "NSCameraUsageDescription": "定格线需要使用相机进行实时构图与姿势引导拍摄。",
+        "NSPhotoLibraryAddUsageDescription": "定格线需要把拍摄的原图保存到相册。",
+        "NSPhotoLibraryUsageDescription": "定格线需要访问相册，以便保存拍摄的原图。",
         "NSMotionUsageDescription": "定格线需要使用设备运动传感器校正画面水平。"
       }
     },
@@ -33,7 +35,15 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-dev-client"
+      "expo-dev-client",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "定格线需要访问相册，以便保存拍摄的原图。",
+          "savePhotosPermission": "定格线需要把拍摄的原图保存到相册。",
+          "granularPermissions": ["photo"]
+        }
+      ]
     ]
   }
 }
