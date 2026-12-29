@@ -23,6 +23,7 @@ declare class FramelineVisionModule extends NativeModule<{}> {
   detectPose(imagePath: string): Promise<NativePoseResult>;
   encodeScene(imagePath: string): Promise<NativeSceneResult>;
   release(): Promise<boolean>;
+  cleanupSnapshot(imagePath: string): Promise<boolean>;
 }
 
 export default requireNativeModule<FramelineVisionModule>('FramelineVision');

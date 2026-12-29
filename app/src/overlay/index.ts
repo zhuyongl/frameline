@@ -5,5 +5,6 @@
 export { LandscapeOverlay } from './LandscapeOverlay';
 export { PortraitOverlay } from './PortraitOverlay';
 export { PortraitHud, usePortraitHudState } from './PortraitHud';
+export { DiagnosticsHud } from './DiagnosticsHud';
 
 export const OVERLAY_MODULE = 'overlay' as const;

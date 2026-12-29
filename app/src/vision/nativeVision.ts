@@ -30,6 +30,7 @@ interface NativeVisionModule {
   }>;
   encodeScene(imagePath: string): Promise<{ ok: boolean; embedding: number[]; message: string }>;
   release(): Promise<boolean>;
+  cleanupSnapshot?(imagePath: string): Promise<boolean>;
 }
 
 function loadNativeModule(): NativeVisionModule | null {
@@ -121,6 +122,20 @@ export async function encodeSceneFromImage(imagePath: string): Promise<VisionSce
     };
   } catch {
     return { ok: false, embedding: null, message: '场景匹配暂时失败，可手动选模板' };
+  }
+}
+
+export async function cleanupSnapshot(imagePath: string): Promise<void> {
+  if (!imagePath) {
+    return;
+  }
+  if (nativeModule?.cleanupSnapshot) {
+    try {
+      await nativeModule.cleanupSnapshot(imagePath);
+      return;
+    } catch {
+      // 继续尝试通用文件删除。
+    }
   }
 }
 

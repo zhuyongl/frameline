@@ -40,14 +40,16 @@ export function LandscapeOverlay({
       return;
     }
     if (fading) {
-      Animated.timing(opacity, {
+      const animation = Animated.timing(opacity, {
         toValue: 0,
         duration: 650,
         useNativeDriver: true,
-      }).start();
-      return;
+      });
+      animation.start();
+      return () => animation.stop();
     }
     opacity.setValue(1);
+    return undefined;
   }, [fading, opacity, visible]);
 
   if (!visible || !evalResult || width <= 1 || height <= 1) {

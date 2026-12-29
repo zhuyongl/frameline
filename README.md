@@ -31,7 +31,7 @@ frameline/
 
 日常在 **Windows** 上开发，用 USB 连接 **Android 真机** 做本地热调试；验收后再通过 Expo **EAS Build** 云端打 iOS 包，安装到主力 iPhone。
 
-VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前已具备 M1 基础相机、M2 风景引导，以及 M3 人像构图与姿势引导。
+VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前已具备 M1 基础相机、M2 风景引导、M3 人像构图与姿势引导，以及 M4 连续拍摄发热收敛和 iOS / EAS 打包准备。
 
 ### 1. 安装依赖
 
@@ -61,15 +61,16 @@ npx expo start --dev-client
 
 ### 3. EAS Build 打 iOS 包
 
-Windows 无法本地编译 iOS。登录 Expo 账号后走云端构建：
+Windows 无法本地编译 iOS。登录 Expo 账号后走云端构建。装到主力 iPhone 做验收时，优先打内部发行预览包：
 
 ```bash
 cd app
 npx eas-cli login
-npx eas-cli build --platform ios --profile development
+npx eas-cli device:create
+npx eas-cli build --platform ios --profile preview
 ```
 
-把生成的开发包安装到 iPhone 后，同样用 `npx expo start --dev-client` 连接调试。正式验收可用 `--profile preview` 或 `--profile production`。
+开发调试可用 `--profile development`，装好后再用 `npx expo start --dev-client` 连接。更完整的 Windows 步骤、Ad Hoc 设备登记和 Android 连续拍摄压测命令见 [app/README.md](app/README.md)。
 
 ### 4. 离线生成内置模板
 
