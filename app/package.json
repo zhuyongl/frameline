@@ -1,0 +1,26 @@
+{
+  "name": "frameline-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "定格线（FrameLine）移动端：实时构图与姿势引导相机",
+  "license": "Apache-2.0",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android --device",
+    "ios": "expo start --dev-client",
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "expo": "~58.1.5",
+    "expo-dev-client": "~58.0.23",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  }
+}

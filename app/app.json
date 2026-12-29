@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "定格线",
+    "slug": "frameline",
+    "version": "0.1.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "frameline",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.frameline.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "定格线需要使用相机进行实时构图与姿势引导拍摄。",
+        "NSMotionUsageDescription": "定格线需要使用设备运动传感器校正画面水平。"
+      }
+    },
+    "android": {
+      "package": "com.frameline.app",
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#111111",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-dev-client"
+    ]
+  }
+}
