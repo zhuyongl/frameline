@@ -2,10 +2,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { LandscapeTemplateId } from '../engine/landscape';
 import type { CaptureMode } from '../types';
+import { DEFAULT_ASPECT_RATIO, isAspectRatioId, type AspectRatioId } from './aspect';
+import type { GuideVisibility } from './previewGesture';
 
 const CAPTURE_MODE_KEY = 'frameline.captureMode';
 const LANDSCAPE_TEMPLATE_KEY = 'frameline.landscapeTemplate';
+const ASPECT_RATIO_KEY = 'frameline.aspectRatio';
+const GUIDE_VISIBILITY_KEY = 'frameline.guideVisibility';
 const LANDSCAPE_TEMPLATES: LandscapeTemplateId[] = ['thirds', 'symmetry', 'golden', 'leading'];
+const GUIDE_VISIBILITIES: GuideVisibility[] = ['full', 'dim', 'hidden'];
 
 export async function loadCaptureMode(): Promise<CaptureMode> {
   try {
@@ -40,5 +45,41 @@ export async function saveLandscapeTemplate(template: LandscapeTemplateId): Prom
     await AsyncStorage.setItem(LANDSCAPE_TEMPLATE_KEY, template);
   } catch {
     // 记住上次构图失败时不影响拍摄。
+  }
+}
+
+export async function loadAspectRatio(): Promise<AspectRatioId> {
+  try {
+    const value = await AsyncStorage.getItem(ASPECT_RATIO_KEY);
+    return isAspectRatioId(value) ? value : DEFAULT_ASPECT_RATIO;
+  } catch {
+    return DEFAULT_ASPECT_RATIO;
+  }
+}
+
+export async function saveAspectRatio(ratio: AspectRatioId): Promise<void> {
+  try {
+    await AsyncStorage.setItem(ASPECT_RATIO_KEY, ratio);
+  } catch {
+    // 记住上次画幅失败时不影响拍摄。
+  }
+}
+
+export async function loadGuideVisibility(): Promise<GuideVisibility> {
+  try {
+    const value = await AsyncStorage.getItem(GUIDE_VISIBILITY_KEY);
+    return GUIDE_VISIBILITIES.includes(value as GuideVisibility)
+      ? (value as GuideVisibility)
+      : 'full';
+  } catch {
+    return 'full';
+  }
+}
+
+export async function saveGuideVisibility(visibility: GuideVisibility): Promise<void> {
+  try {
+    await AsyncStorage.setItem(GUIDE_VISIBILITY_KEY, visibility);
+  } catch {
+    // 记住辅助层状态失败时不影响拍摄。
   }
 }

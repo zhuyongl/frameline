@@ -4,7 +4,6 @@ import type { CameraRef } from 'react-native-vision-camera';
 
 import { useHorizon } from '../camera/useHorizon';
 import type { LockedSubjectPoint } from '../camera/types';
-import { builtinTemplateById, loadBuiltinPortraitTemplates } from '../storage/builtinTemplates';
 import type { CaptureMode, PoseRetrievalHit, TemplateSpec } from '../types';
 import { ScenePoseRetriever } from '../vision/poseRetriever';
 import {
@@ -93,6 +92,7 @@ export function usePortraitGuidance({
   currentZoom,
   lockedSubject,
   manualTemplateId,
+  templates,
 }: {
   mode: CaptureMode;
   guidesEnabled: boolean;
@@ -102,14 +102,21 @@ export function usePortraitGuidance({
   currentZoom: number;
   lockedSubject: LockedSubjectPoint | null;
   manualTemplateId: string | null;
+  templates: TemplateSpec[];
 }): PortraitGuidanceView & {
   cycleTemplate: () => void;
   selectTemplate: (id: string) => void;
   reRecommend: () => void;
 } {
   const enabled = shouldRunPortraitVision({ mode, guidesEnabled, appActive });
-  const templates = useMemo(() => loadBuiltinPortraitTemplates(), []);
   const retriever = useMemo(() => new ScenePoseRetriever(templates), [templates]);
+  const templateById = useMemo(() => {
+    const map = new Map<string, TemplateSpec>();
+    for (const template of templates) {
+      map.set(template.id, template);
+    }
+    return map;
+  }, [templates]);
   const horizon = useHorizon(enabled);
   const [lock, setLock] = useState<TemplateLockState>(INITIAL_TEMPLATE_LOCK);
   const lockRef = useRef(lock);
@@ -179,14 +186,14 @@ export function usePortraitGuidance({
     if (!enabled || !manualId) {
       return;
     }
-    const template = builtinTemplateById(manualId);
+    const template = templateById.get(manualId);
     if (!template) {
       return;
     }
     setRecommendMode('manual');
     setLock((current) => lockTemplate(current, template.id, [template.id], 'manual'));
     fsmRef.current = INITIAL_PORTRAIT_FSM;
-  }, [enabled, manualId]);
+  }, [enabled, manualId, templateById]);
 
   const cycleTemplate = () => {
     setLock((current) => cycleLockedTemplate(current));
@@ -353,7 +360,7 @@ export function usePortraitGuidance({
       }
 
       const template = nextLock.lockedTemplateId
-        ? builtinTemplateById(nextLock.lockedTemplateId)
+        ? (templateById.get(nextLock.lockedTemplateId) ?? null)
         : null;
       const output = stepPortraitFsm(fsmRef.current, {
         enabled: true,
@@ -371,7 +378,7 @@ export function usePortraitGuidance({
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }
       const candidates = nextLock.candidateIds
-        .map((id) => builtinTemplateById(id))
+        .map((id) => templateById.get(id) ?? null)
         .filter((item): item is TemplateSpec => item != null);
       setView({
         ...output,
@@ -401,6 +408,7 @@ export function usePortraitGuidance({
     recommendMode,
     retriever,
     sceneToast,
+    templateById,
     templates,
     vision.keypoints,
     vision.lastSceneAt,

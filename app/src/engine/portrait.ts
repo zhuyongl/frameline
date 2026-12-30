@@ -1,6 +1,7 @@
 import { isHorizonLevel } from '../camera/horizon';
 import type { GuidanceDirection, GuidanceStep, PoseKeypoint, TemplateSpec } from '../types';
 import { CORE_JOINT_ANGLES, POSE, VISIBILITY_MIN } from '../vision/poseLandmarks';
+import { detectPortraitWarnings, portraitZoomAdvice } from './portraitWarnings';
 
 export const HORIZON_ENTER_DEG = 1.2;
 export const HORIZON_EXIT_DEG = 2.6;
@@ -121,6 +122,15 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
     return result(false, 1, null, step('no-person', '请让对方站进取景框', null, false, 'STEP1_FRAMING'));
   }
 
+  const warning = detectPortraitWarnings(
+    input.person.keypoints,
+    input.person.headroom,
+    input.template.poseSpec?.keypoints ?? null,
+  );
+  if (warning) {
+    return result(false, 0.2, input.person, step(warning.id, warning.message, null, false, 'STEP1_FRAMING'));
+  }
+
   const target = targetObservation(input.template);
   const dx = input.person.cx - target.cx;
   const heightError = Math.abs(input.person.heightRatio - target.heightRatio);
@@ -132,6 +142,17 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
     heightError / HEIGHT_EXIT,
     headroomError / HEADROOM_EXIT,
   );
+
+  if (heightError <= HEIGHT_ENTER) {
+    const zoomHint = portraitZoomAdvice(
+      input.template.framing,
+      input.template.framingSpec.recommendedZoom,
+      input.currentZoom,
+    );
+    if (zoomHint) {
+      return result(false, Math.max(error, 0.08), input.person, step('zoom', zoomHint, 'forward', false, 'STEP1_FRAMING'));
+    }
+  }
 
   if (heightError > HEIGHT_ENTER) {
     if (input.person.heightRatio < target.heightRatio) {

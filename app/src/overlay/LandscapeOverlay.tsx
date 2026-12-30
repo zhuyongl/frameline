@@ -21,6 +21,7 @@ export function LandscapeOverlay({
   fading,
   hint,
   direction,
+  guideOpacity = 1,
 }: {
   width: number;
   height: number;
@@ -31,6 +32,7 @@ export function LandscapeOverlay({
   fading: boolean;
   hint: string | null;
   direction: GuidanceDirection | null;
+  guideOpacity?: number;
 }) {
   const opacity = useRef(new Animated.Value(1)).current;
 
@@ -48,9 +50,9 @@ export function LandscapeOverlay({
       animation.start();
       return () => animation.stop();
     }
-    opacity.setValue(1);
+    opacity.setValue(guideOpacity);
     return undefined;
-  }, [fading, opacity, visible]);
+  }, [fading, guideOpacity, opacity, visible]);
 
   if (!visible || !evalResult || width <= 1 || height <= 1) {
     return null;

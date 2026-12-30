@@ -86,4 +86,26 @@ describe('portrait framing and pose tolerance', () => {
     assert.ok(result.arrows.length >= 1);
     assert.ok(result.arrows.every((arrow) => arrow.id.includes('elbow') || arrow.id.includes('shoulder') || arrow.id.includes('hip') || arrow.id.includes('knee')));
   });
+
+  it('warns in plain Chinese when a live knee is cropped and keeps a matching template quiet', () => {
+    const template = templateById('street-01');
+    const person = observePerson(clonePose(template));
+    assert.ok(person?.keypoints);
+    const live = clonePose(template);
+    const knee = live[25];
+    const ankle = live[27];
+    assert.ok(knee && ankle);
+    knee.y = 0.99;
+    ankle.visibility = 0.05;
+    const cropped = evaluatePortraitStep1({
+      rollDeg: 0.2,
+      horizonReliable: true,
+      shaking: false,
+      person: { ...person, keypoints: live, headroom: 0.12 },
+      template,
+      currentZoom: template.framingSpec.recommendedZoom,
+    });
+    assert.equal(cropped.aligned, false);
+    assert.match(cropped.step.message, /膝盖/);
+  });
 });

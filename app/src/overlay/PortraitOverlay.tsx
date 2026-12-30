@@ -34,6 +34,7 @@ export function PortraitOverlay({
   showSilhouette,
   hint,
   direction,
+  guideOpacity = 1,
 }: {
   width: number;
   height: number;
@@ -47,6 +48,7 @@ export function PortraitOverlay({
   showSilhouette: boolean;
   hint: string | null;
   direction: GuidanceDirection | null;
+  guideOpacity?: number;
 }) {
   const opacity = useRef(new Animated.Value(1)).current;
 
@@ -64,9 +66,9 @@ export function PortraitOverlay({
       animation.start();
       return () => animation.stop();
     }
-    opacity.setValue(1);
+    opacity.setValue(guideOpacity);
     return undefined;
-  }, [fading, opacity, visible]);
+  }, [fading, guideOpacity, opacity, visible]);
 
   const contour = useMemo(() => {
     const svg = template?.poseSpec?.contourSvgPath;

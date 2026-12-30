@@ -12,5 +12,15 @@ export {
 export { parseTemplateBundle, parseTemplateSpec, TemplateLoadError } from './parseTemplates';
 export { PORTRAIT_SCENES, sceneIdFromTags, sceneLabel, type PortraitSceneId } from './scenes';
 export { TEMPLATE_THUMBS } from './thumbs';
+export {
+  applyTemplatePrefs,
+  DEFAULT_TEMPLATE_FILTER,
+  filterTemplates,
+  mergeTemplatePacks,
+  visiblePortraitTemplates,
+  type TemplateFilter,
+} from './templateLibrary';
+export { useTemplateLibrary } from './useTemplateLibrary';
+export { loadRuntimeUserPack } from './userPack';
 
 export const STORAGE_MODULE = 'storage' as const;

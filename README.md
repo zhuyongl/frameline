@@ -31,7 +31,7 @@ frameline/
 
 日常在 **Windows** 上开发，用 USB 连接 **Android 真机** 做本地热调试；验收后再通过 Expo **EAS Build** 云端打 iOS 包，安装到主力 iPhone。
 
-VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前已具备 M1 基础相机、M2 风景引导、M3 人像构图与姿势引导，以及 M4 连续拍摄发热收敛和 iOS / EAS 打包准备。
+VisionCamera、Skia、MediaPipe 等原生模块需要 **Expo Dev Client**，不能跑在 Expo Go 里。当前已具备 M1 基础相机、M2 风景引导、M3 人像构图与姿势引导、M4 连续拍摄发热收敛，以及 v1 剩余能力：画幅比例、辅助层调淡、长按空白纯取景、风景构图得分与焦段建议、人像切关节提醒、模板筛选/收藏/屏蔽、离线个人模板包加载，以及按需深度点评。
 
 ### 1. 安装依赖
 
@@ -82,7 +82,7 @@ python -m pip install -r requirements.txt
 python build_templates.py --input raw_photos --output output --source user
 ```
 
-Windows 批量导入个人照片时，把 `--input` 换成自己的文件夹即可，详见 [tools/README.md](tools/README.md)。内置 20~30 个人像模板在 `app/assets/templates/`。
+Windows 批量导入个人照片时，把 `--input` 换成自己的文件夹即可，详见 [tools/README.md](tools/README.md)。生成后可用 `python tools/sync_user_pack.py --input <模板包目录>` 同步进 App，或把模板包放到手机文档目录 `frameline-user-pack/`。内置 20~30 个人像模板在 `app/assets/templates/`。
 
 ## 文档
 

@@ -17,7 +17,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Camera,
-  CommonResolutions,
   useCameraDevice,
   useCameraPermission,
   usePhotoOutput,
@@ -29,9 +28,36 @@ import {
 import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
 import { useLandscapeGuidance } from '../engine/useLandscapeGuidance';
 import { usePortraitGuidance } from '../engine/usePortraitGuidance';
-import { DiagnosticsHud, LandscapeOverlay, PortraitHud, PortraitOverlay, usePortraitHudState } from '../overlay';
+import {
+  DiagnosticsHud,
+  LandscapeOverlay,
+  PortraitHud,
+  PortraitOverlay,
+  ReviewConfigModal,
+  ScoreRing,
+  usePortraitHudState,
+} from '../overlay';
+import {
+  DEFAULT_REVIEW_CONFIG,
+  loadReviewConfig,
+  missingKeyMessage,
+  requestDeepReview,
+  ReviewError,
+  saveReviewConfig,
+  type ReviewConfig,
+} from '../services';
+import { useTemplateLibrary } from '../storage';
 import type { CaptureMode } from '../types';
+import { cleanupSnapshot } from '../vision/nativeVision';
 import { routeLandscapeScene } from '../vision/subjectRoute';
+import {
+  ASPECT_RATIOS,
+  DEFAULT_ASPECT_RATIO,
+  photoResolutionFor,
+  previewAspectValue,
+  type AspectRatioId,
+} from './aspect';
+import { compressFrameForReview, cropPhotoToAspect } from './crop';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
 import { normalizeExposureBias } from './exposure';
 import {
@@ -42,11 +68,22 @@ import {
   toFileUri,
 } from './media';
 import {
+  loadAspectRatio,
   loadCaptureMode,
+  loadGuideVisibility,
   loadLandscapeTemplate,
+  saveAspectRatio,
   saveCaptureMode,
+  saveGuideVisibility,
   saveLandscapeTemplate,
 } from './persist';
+import {
+  guideVisibilityLabel,
+  nextGuideVisibility,
+  overlayOpacityFor,
+  resolveLongPressAction,
+  type GuideVisibility,
+} from './previewGesture';
 import type { FocusIndicatorState, LockedSubjectPoint } from './types';
 import {
   clamp,
@@ -105,6 +142,7 @@ export function CameraScreen() {
   const cameraRef = useRef<CameraRef>(null);
   const previewSizeRef = useRef<ViewSize>({ width: 1, height: 1 });
   const [previewSize, setPreviewSize] = useState<ViewSize>({ width: 1, height: 1 });
+  const [previewBounds, setPreviewBounds] = useState<ViewSize>({ width: 1, height: 1 });
   const touchRef = useRef<TouchSession | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -120,8 +158,9 @@ export function CameraScreen() {
   });
   const fallbackDevice = useCameraDevice('back');
   const device = preferredDevice ?? fallbackDevice;
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioId>(DEFAULT_ASPECT_RATIO);
   const photoOutput = usePhotoOutput({
-    targetResolution: CommonResolutions.UHD_4_3,
+    targetResolution: photoResolutionFor(aspectRatio, isLandscape),
     qualityPrioritization: 'balanced',
     quality: 0.95,
   });
@@ -130,7 +169,15 @@ export function CameraScreen() {
   const [mode, setMode] = useState<CaptureMode>('portrait');
   const [modeReady, setModeReady] = useState(false);
   const [landscapeTemplate, setLandscapeTemplate] = useState<LandscapeTemplateId>('thirds');
-  const [guidesEnabled, setGuidesEnabled] = useState(true);
+  const [guideVisibility, setGuideVisibility] = useState<GuideVisibility>('full');
+  const [cleanPreviewHeld, setCleanPreviewHeld] = useState(false);
+  const [reviewConfig, setReviewConfig] = useState<ReviewConfig>(DEFAULT_REVIEW_CONFIG);
+  const [reviewConfigOpen, setReviewConfigOpen] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const library = useTemplateLibrary();
+  const guidesEnabled = guideVisibility !== 'hidden';
+  const overlayOpacity = overlayOpacityFor(guideVisibility);
+  const overlaysVisible = guidesEnabled && !cleanPreviewHeld;
   const [libraryGranted, setLibraryGranted] = useState<boolean | null>(null);
   const [libraryDeniedMessage, setLibraryDeniedMessage] = useState<string | null>(null);
   const [nativeZoom, setNativeZoom] = useState(1);
@@ -163,6 +210,7 @@ export function CameraScreen() {
     template: landscapeTemplate,
     guidesEnabled,
     appActive,
+    currentZoom: displayZoom,
   });
   const portraitGuidance = usePortraitGuidance({
     mode,
@@ -173,6 +221,7 @@ export function CameraScreen() {
     currentZoom: displayZoom,
     lockedSubject,
     manualTemplateId: manualPortraitTemplateId,
+    templates: library.portraitTemplates,
   });
   const landscapeScene = routeLandscapeScene(mode, lockedSubject);
 
@@ -359,6 +408,19 @@ export function CameraScreen() {
               return;
             }
             session.longPressFired = true;
+            const currentFocus = focusRef.current;
+            const nearFocus =
+              currentFocus != null &&
+              Math.hypot(session.startX - currentFocus.viewX, session.startY - currentFocus.viewY) <=
+                EV_HIT_RADIUS;
+            const action = resolveLongPressAction({
+              hasFocusReticle: currentFocus != null,
+              nearFocusReticle: nearFocus,
+            });
+            if (action === 'clean-preview') {
+              setCleanPreviewHeld(true);
+              return;
+            }
             void focusAt(session.startX, session.startY, true);
           }, LONG_PRESS_MS);
         },
@@ -397,6 +459,7 @@ export function CameraScreen() {
           const session = touchRef.current;
           clearLongPressTimer();
           touchRef.current = null;
+          setCleanPreviewHeld(false);
           if (!session || session.longPressFired || session.adjustingExposure) {
             return;
           }
@@ -407,6 +470,7 @@ export function CameraScreen() {
         onPanResponderTerminate: () => {
           clearLongPressTimer();
           touchRef.current = null;
+          setCleanPreviewHeld(false);
         },
       }),
     [applyExposure, focusAt],
@@ -420,9 +484,18 @@ export function CameraScreen() {
   }, []);
 
   useEffect(() => {
-    void Promise.all([loadCaptureMode(), loadLandscapeTemplate()]).then(([storedMode, storedTemplate]) => {
+    void Promise.all([
+      loadCaptureMode(),
+      loadLandscapeTemplate(),
+      loadAspectRatio(),
+      loadGuideVisibility(),
+      loadReviewConfig(),
+    ]).then(([storedMode, storedTemplate, storedAspect, storedGuides, storedReview]) => {
       setMode(storedMode);
       setLandscapeTemplate(storedTemplate);
+      setAspectRatio(storedAspect);
+      setGuideVisibility(storedGuides);
+      setReviewConfig(storedReview);
       setModeReady(true);
     });
   }, []);
@@ -515,6 +588,49 @@ export function CameraScreen() {
     setLockedSubject(null);
   };
 
+  const onSelectAspectRatio = (nextRatio: AspectRatioId) => {
+    setAspectRatio(nextRatio);
+    void saveAspectRatio(nextRatio);
+  };
+
+  const onDeepReview = async () => {
+    if (reviewing) {
+      return;
+    }
+    const camera = cameraRef.current;
+    if (!camera) {
+      showBanner('相机还没准备好，请稍后再点评');
+      return;
+    }
+    setReviewing(true);
+    let snapshotPath: string | null = null;
+    try {
+      const snapshot = await camera.takeSnapshot();
+      snapshotPath = await snapshot.saveToTemporaryFileAsync('jpg', 70);
+      const compressed = await compressFrameForReview(snapshotPath);
+      const text = await requestDeepReview({
+        config: reviewConfig,
+        imageBase64: compressed.base64,
+        mode,
+      });
+      showBanner(text);
+    } catch (error) {
+      if (error instanceof ReviewError) {
+        showBanner(error.message);
+        if (error.message === missingKeyMessage()) {
+          setReviewConfigOpen(true);
+        }
+        return;
+      }
+      showBanner('点评失败，请再试一次');
+    } finally {
+      if (snapshotPath) {
+        void cleanupSnapshot(snapshotPath);
+      }
+      setReviewing(false);
+    }
+  };
+
   const onCapture = async () => {
     if (capturingRef.current) {
       return;
@@ -528,7 +644,13 @@ export function CameraScreen() {
     }
     try {
       const photo = await photoOutput.capturePhotoToFile({ flashMode: 'off' }, {});
-      const fileUri = toFileUri(photo.filePath);
+      const capturedUri = toFileUri(photo.filePath);
+      let fileUri = capturedUri;
+      try {
+        fileUri = await cropPhotoToAspect(capturedUri, previewAspectValue(aspectRatio, isLandscape));
+      } catch {
+        fileUri = capturedUri;
+      }
       setThumbnailUri(fileUri);
 
       let granted = libraryGranted === true;
@@ -597,8 +719,26 @@ export function CameraScreen() {
   }
 
   const modeLabel = mode === 'portrait' ? '人像' : '风景';
+  const previewAspect = previewAspectValue(aspectRatio, isLandscape);
+  const fittedPreview = fitPreviewFrame(previewBounds, previewAspect);
+  const landscapeHint =
+    landscapeGuidance.snapshot.step?.satisfied && landscapeGuidance.shotAdvice
+      ? landscapeGuidance.shotAdvice
+      : (landscapeGuidance.snapshot.step?.message ?? null);
   const preview = (
-    <View style={styles.preview} onLayout={onPreviewLayout}>
+    <View
+      style={styles.preview}
+      onLayout={(event) => {
+        setPreviewBounds({
+          width: event.nativeEvent.layout.width,
+          height: event.nativeEvent.layout.height,
+        });
+      }}
+    >
+      <View
+        style={[styles.previewFrame, { width: fittedPreview.width, height: fittedPreview.height }]}
+        onLayout={onPreviewLayout}
+      >
       <Camera
         ref={cameraRef}
         style={StyleSheet.absoluteFill}
@@ -618,15 +758,16 @@ export function CameraScreen() {
           height={previewSize.height}
           rollDeg={landscapeGuidance.rollDeg}
           evalResult={landscapeGuidance.evalResult}
-          visible={landscapeGuidance.guidesVisible}
+          visible={landscapeGuidance.guidesVisible && overlaysVisible}
           alignedVisual={landscapeGuidance.alignedVisual}
           fading={landscapeGuidance.fading}
-          hint={landscapeGuidance.snapshot.step?.message ?? null}
+          hint={landscapeHint}
           direction={
             landscapeGuidance.snapshot.step?.satisfied
               ? null
               : (landscapeGuidance.snapshot.step?.direction ?? null)
           }
+          guideOpacity={overlayOpacity}
         />
       ) : null}
       {mode === 'portrait' ? (
@@ -638,7 +779,7 @@ export function CameraScreen() {
             template={portraitGuidance.template}
             step1={portraitGuidance.step1}
             step2={portraitGuidance.step2}
-            visible={portraitGuidance.guidesVisible}
+            visible={portraitGuidance.guidesVisible && overlaysVisible}
             alignedVisual={portraitGuidance.alignedVisual}
             fading={portraitGuidance.fading}
             showSilhouette={portraitGuidance.showSilhouette}
@@ -651,9 +792,12 @@ export function CameraScreen() {
                 ? null
                 : (portraitGuidance.snapshot.step?.direction ?? null)
             }
+            guideOpacity={overlayOpacity}
           />
+          {overlaysVisible ? (
           <PortraitHud
             template={portraitGuidance.template}
+            templates={library.allTemplates}
             collapsed={portraitHud.collapsed}
             inspecting={portraitHud.inspecting}
             pickerOpen={portraitHud.pickerOpen}
@@ -673,8 +817,45 @@ export function CameraScreen() {
               setManualPortraitTemplateId(null);
               portraitGuidance.reRecommend();
             }}
+            onPin={(id) => {
+              void library.pinTemplate(id);
+            }}
+            onHide={(id) => {
+              void library.hideTemplate(id);
+            }}
           />
+          ) : null}
         </>
+      ) : portraitHud.pickerOpen ? (
+        <PortraitHud
+          template={portraitGuidance.template}
+          templates={library.allTemplates}
+          collapsed
+          inspecting={false}
+          pickerOpen={portraitHud.pickerOpen}
+          onToggleCollapsed={portraitHud.toggleCollapsed}
+          onInspect={portraitHud.inspect}
+          onCloseInspect={portraitHud.closeInspect}
+          onOpenPicker={portraitHud.openPicker}
+          onClosePicker={portraitHud.closePicker}
+          recommendMode={portraitGuidance.recommendMode}
+          sceneToast={null}
+          onCycle={portraitGuidance.cycleTemplate}
+          onSelect={(id) => {
+            setManualPortraitTemplateId(id);
+            portraitGuidance.selectTemplate(id);
+          }}
+          onReRecommend={() => {
+            setManualPortraitTemplateId(null);
+            portraitGuidance.reRecommend();
+          }}
+          onPin={(id) => {
+            void library.pinTemplate(id);
+          }}
+          onHide={(id) => {
+            void library.hideTemplate(id);
+          }}
+        />
       ) : null}
       {focus ? (
         <FocusReticle
@@ -695,6 +876,13 @@ export function CameraScreen() {
         diagnostics={mode === 'portrait' ? portraitGuidance.diagnostics : null}
         visionActive={mode === 'portrait' && guidesEnabled && appActive}
       />
+      {mode === 'landscape' ? (
+        <ScoreRing
+          score={landscapeGuidance.snapshot.compositionScore}
+          visible={overlaysVisible && landscapeGuidance.guidesVisible}
+        />
+      ) : null}
+      </View>
     </View>
   );
 
@@ -718,26 +906,37 @@ export function CameraScreen() {
         <Text style={styles.brand}>定格线</Text>
       </Pressable>
       <Text style={styles.modeBadge}>{modeLabel}</Text>
-      {mode === 'landscape' ? (
-        <View style={styles.landscapeTools}>
-          <Pressable onPress={() => setGuidesEnabled((current) => !current)} style={styles.toolChip}>
-            <Text style={styles.toolChipText}>{guidesEnabled ? '隐藏辅助' : '显示辅助'}</Text>
+      <View style={styles.landscapeTools}>
+        <Pressable
+          onPress={() => {
+            const next = nextGuideVisibility(guideVisibility);
+            setGuideVisibility(next);
+            void saveGuideVisibility(next);
+          }}
+          style={styles.toolChip}
+        >
+          <Text style={styles.toolChipText}>{guideVisibilityLabel(guideVisibility)}</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => void onDeepReview()}
+          onLongPress={() => setReviewConfigOpen(true)}
+          delayLongPress={420}
+          style={styles.toolChip}
+        >
+          <Text style={styles.toolChipText}>{reviewing ? '点评中' : '点评'}</Text>
+        </Pressable>
+        {mode === 'landscape' && landscapeScene === 'subject' ? (
+          <Pressable onPress={onClearLockedSubject} style={styles.toolChip}>
+            <Text style={styles.toolChipText}>清除主体</Text>
           </Pressable>
-          {landscapeScene === 'subject' ? (
-            <Pressable onPress={onClearLockedSubject} style={styles.toolChip}>
-              <Text style={styles.toolChipText}>清除主体</Text>
-            </Pressable>
-          ) : null}
-          {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
-        </View>
-      ) : (
-        <View style={styles.landscapeTools}>
-          <Pressable onPress={() => setGuidesEnabled((current) => !current)} style={styles.toolChip}>
-            <Text style={styles.toolChipText}>{guidesEnabled ? '隐藏辅助' : '显示辅助'}</Text>
+        ) : null}
+        {mode === 'landscape' ? (
+          <Pressable onPress={portraitHud.openPicker} style={styles.toolChip}>
+            <Text style={styles.toolChipText}>模板</Text>
           </Pressable>
-          {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
-        </View>
-      )}
+        ) : null}
+        {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
+      </View>
     </View>
   );
 
@@ -753,6 +952,21 @@ export function CameraScreen() {
         },
       ]}
     >
+      <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
+        {ASPECT_RATIOS.map((ratio) => {
+          const selected = aspectRatio === ratio;
+          return (
+            <Pressable
+              key={ratio}
+              onPress={() => onSelectAspectRatio(ratio)}
+              style={[styles.zoomChip, selected && styles.zoomChipSelected]}
+            >
+              <Text style={[styles.zoomChipText, selected && styles.zoomChipTextSelected]}>{ratio}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       {mode === 'landscape' && landscapeScene === 'subject' ? (
         <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
           {LANDSCAPE_TEMPLATES.map((item) => {
@@ -833,8 +1047,32 @@ export function CameraScreen() {
           {controls}
         </>
       )}
+      <ReviewConfigModal
+        visible={reviewConfigOpen}
+        config={reviewConfig}
+        onClose={() => setReviewConfigOpen(false)}
+        onSave={(next) => {
+          void saveReviewConfig(next).then(() => {
+            setReviewConfig(next);
+            setReviewConfigOpen(false);
+            showBanner('点评设置已保存');
+          });
+        }}
+      />
     </View>
   );
+}
+
+function fitPreviewFrame(bounds: ViewSize, aspect: number): ViewSize {
+  if (bounds.width <= 1 || bounds.height <= 1 || aspect <= 0) {
+    return bounds;
+  }
+  if (bounds.width / bounds.height > aspect) {
+    const height = bounds.height;
+    return { width: height * aspect, height };
+  }
+  const width = bounds.width;
+  return { width, height: width / aspect };
 }
 
 function FocusReticle({
@@ -957,6 +1195,14 @@ const styles = StyleSheet.create({
   },
   preview: {
     flex: 1,
+    backgroundColor: '#000000',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewFrame: {
+    width: '100%',
+    maxHeight: '100%',
     backgroundColor: '#000000',
     overflow: 'hidden',
   },
