@@ -385,9 +385,20 @@ class FramelineVisionModule : Module() {
   }
 
   private fun loadTrainedModels(modelsDir: File) {
-    copyTrainedIfPresent(COMPOSITION_FILENAME, modelsDir)
-    copyTrainedIfPresent(POSE_TOWER_FILENAME, modelsDir)
-    copyTrainedIfPresent(SCENE_PROJ_FILENAME, modelsDir)
+    closeSession(compositionSession)
+    compositionSession = null
+    closeSession(poseTowerSession)
+    poseTowerSession = null
+    closeSession(sceneProjSession)
+    sceneProjSession = null
+    compositionReady = false
+    poseTowerReady = false
+
+    // frameline-models 只是工作副本。每次准备都按当前来源重同步：
+    // 手机 frameline-trained/ 优先，其次是安装包 assets；来源都没有时删掉旧副本，回到 v1。
+    syncTrainedModel(COMPOSITION_FILENAME, modelsDir)
+    syncTrainedModel(POSE_TOWER_FILENAME, modelsDir)
+    syncTrainedModel(SCENE_PROJ_FILENAME, modelsDir)
     compositionSession = openSession(File(modelsDir, COMPOSITION_FILENAME))
     poseTowerSession = openSession(File(modelsDir, POSE_TOWER_FILENAME))
     sceneProjSession = openSession(File(modelsDir, SCENE_PROJ_FILENAME))
@@ -395,22 +406,54 @@ class FramelineVisionModule : Module() {
     poseTowerReady = poseTowerSession != null
   }
 
-  private fun copyTrainedIfPresent(filename: String, modelsDir: File) {
+  private fun syncTrainedModel(filename: String, modelsDir: File) {
     val dest = File(modelsDir, filename)
-    if (dest.exists() && dest.length() > 1000L) {
+    val userFile = findUserTrainedFile(filename)
+    if (userFile != null && copyFileTo(userFile, dest)) {
       return
     }
-    val context = appContext.reactContext ?: return
+    val context = appContext.reactContext
+    if (context != null && copyTrainedAssetIfPresent(context, filename, dest)) {
+      return
+    }
+    if (dest.exists()) {
+      dest.delete()
+    }
+  }
+
+  private fun findUserTrainedFile(filename: String): File? {
+    val context = appContext.reactContext ?: return null
     val candidates = mutableListOf(File(File(context.filesDir, "frameline-trained"), filename))
     val externalDir = context.getExternalFilesDir(null)
     if (externalDir != null) {
       candidates.add(File(File(externalDir, "frameline-trained"), filename))
     }
-    for (source in candidates) {
-      if (source.exists() && source.length() > 1000L) {
-        source.copyTo(dest, overwrite = true)
-        return
+    return candidates.firstOrNull { it.exists() && it.length() >= TRAINED_MIN_BYTES }
+  }
+
+  private fun copyTrainedAssetIfPresent(
+    context: android.content.Context,
+    filename: String,
+    dest: File,
+  ): Boolean {
+    return try {
+      dest.parentFile?.mkdirs()
+      context.assets.open("frameline-models/$filename").use { input ->
+        FileOutputStream(dest).use { output -> input.copyTo(output) }
       }
+      dest.exists() && dest.length() >= TRAINED_MIN_BYTES
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun copyFileTo(source: File, dest: File): Boolean {
+    return try {
+      dest.parentFile?.mkdirs()
+      source.copyTo(dest, overwrite = true)
+      dest.exists() && dest.length() >= TRAINED_MIN_BYTES
+    } catch (_: Throwable) {
+      false
     }
   }
 
@@ -467,6 +510,7 @@ class FramelineVisionModule : Module() {
     private const val COMPOSITION_FILENAME = "composition_head.onnx"
     private const val POSE_TOWER_FILENAME = "pose_tower.onnx"
     private const val SCENE_PROJ_FILENAME = "scene_proj.onnx"
+    private const val TRAINED_MIN_BYTES = 1000L
     private const val MAX_DECODE_SIDE = 720
     private val POSE_URLS = listOf(
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",

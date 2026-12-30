@@ -8,11 +8,13 @@
 
 ## 手机怎么加载
 
-安卓把导出的文件放到下面任一目录，然后重新进入人像 / 风景模式（必要时重启 App）：
+安卓会在每次进入人像 / 风景模式（或重启 App）时，按下面顺序读取自训练 ONNX：
 
-- 应用私有目录 `frameline-models/`
-- 应用私有目录 `frameline-trained/`
-- 外部应用目录 `frameline-trained/`
+1. 应用私有目录 `files/frameline-trained/`
+2. 外部应用目录 `Android/data/com.frameline.app/files/frameline-trained/`
+3. 安装包里的 `assets/frameline-models/`（把文件放到电脑上的 `app/assets/models/` 后重新编译 Dev Client）
+
+`files/frameline-models/` 是 App 自己的工作副本，不要往这里放文件。替换 `frameline-trained/` 里的同名文件后，重新进入模式或重启 App 就会用新文件。从你放入的位置删掉文件后，App 会丢掉旧副本；如果安装包里也没有这份模型，就回到 v1。
 
 需要的文件名：
 
@@ -21,8 +23,6 @@
 | `composition_head.onnx` | 路线 A，替换构图得分 |
 | `pose_tower.onnx` | 路线 B，姿势塔 |
 | `scene_proj.onnx` | 路线 B，场景投影；缺省时直接使用 MobileCLIP 512d 向量 |
-
-也可以把这三个文件放到电脑上的 `app/assets/models/`，再重新编译 Dev Client。
 
 iOS 当前仍走 v1 回退，因为安装包没有接 ONNX Runtime。iOS 打包不在本次范围。
 

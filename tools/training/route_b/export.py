@@ -45,7 +45,7 @@ def main() -> None:
         opset_version=17,
     )
     print(f"已写出 {args.output_dir / 'scene_proj.onnx'} 与 pose_tower.onnx")
-    print("把这两个文件放到手机 frameline-trained/ 后重启 App 识别。")
+    print("把这两个文件放到手机 frameline-trained/ 后，重新进入人像模式或重启 App。")
 
 
 if __name__ == "__main__":

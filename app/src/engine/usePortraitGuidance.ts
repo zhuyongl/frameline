@@ -115,6 +115,10 @@ export function usePortraitGuidance({
   );
 
   useEffect(() => {
+    if (!enabled) {
+      setRetriever(resolvePoseRetriever({ templates, trainedReady: false, native: null }));
+      return;
+    }
     let cancelled = false;
     void loadTrainedModelStatus().then((status) => {
       if (cancelled) {
@@ -136,7 +140,7 @@ export function usePortraitGuidance({
     return () => {
       cancelled = true;
     };
-  }, [templates]);
+  }, [enabled, templates]);
   const templateById = useMemo(() => {
     const map = new Map<string, TemplateSpec>();
     for (const template of templates) {

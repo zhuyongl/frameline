@@ -35,7 +35,7 @@ def main() -> None:
         opset_version=17,
     )
     print(f"已写出 {args.output}")
-    print("把 composition_head.onnx 放到手机 frameline-trained/ 或 App 的 frameline-models/ 后重启识别。")
+    print("把 composition_head.onnx 放到手机 frameline-trained/ 后，重新进入风景模式或重启 App。")
 
 
 if __name__ == "__main__":

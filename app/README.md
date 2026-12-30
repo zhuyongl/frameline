@@ -53,7 +53,7 @@ npx expo run:android --device
 
 v1.5 增加了相册导入，以及可选的自训练 ONNX 加载。导入需要相册读取权限。合照会让你点选要提取的人；没有人的照片会存成风景参考。模板仍可筛选、收藏和屏蔽。
 
-如果要把 Colab 导出的 `composition_head.onnx` / `pose_tower.onnx` / `scene_proj.onnx` 装进手机，放到应用目录 `frameline-trained/`，或放到 `app/assets/models/` 后重新编译。没有这些文件时，构图得分和姿势推荐仍走 v1。
+如果要把 Colab 导出的 `composition_head.onnx` / `pose_tower.onnx` / `scene_proj.onnx` 装进手机，放到应用私有目录 `files/frameline-trained/` 或外部目录 `Android/data/com.frameline.app/files/frameline-trained/`，然后重新进入人像 / 风景模式或重启 App。也可以放到 `app/assets/models/` 后重新编译 Dev Client。不要把文件放到 `frameline-models/`，那是 App 的工作副本。替换或删掉你放入的文件后，再次进入模式就会跟上；没有这些文件时，构图得分和姿势推荐仍走 v1。
 
 这次改了 `frameline-vision` 原生模块，并新增 `expo-image-picker`。从 v1 升级时必须重新编译安装 Dev Client：
 
