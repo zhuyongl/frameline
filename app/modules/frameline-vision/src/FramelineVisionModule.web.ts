@@ -17,6 +17,22 @@ class FramelineVisionModule extends NativeModule<{}> {
     return { ok: false, embedding: [], message: '场景匹配暂不可用，可手动选模板' };
   }
 
+  async trainedModels() {
+    return { compositionReady: false, poseTowerReady: false, message: '网页预览不支持自训练模型' };
+  }
+
+  async scoreComposition(_embedding: number[]) {
+    return { ok: false, score: 0, message: '构图打分头未加载' };
+  }
+
+  async encodePoseTower(_features: number[]) {
+    return { ok: false, embedding: [], message: '姿势塔未加载' };
+  }
+
+  async projectScene(embedding: number[]) {
+    return { ok: embedding.length > 0, embedding, message: '' };
+  }
+
   async release() {
     return true;
   }

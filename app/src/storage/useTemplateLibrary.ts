@@ -6,6 +6,7 @@ import { loadBundledUserTemplates } from './bundledUserTemplates';
 import {
   applyTemplatePrefs,
   mergeTemplatePacks,
+  visibleLandscapeTemplates,
   visiblePortraitTemplates,
 } from './templateLibrary';
 import {
@@ -16,6 +17,7 @@ import {
   togglePinned,
   type TemplatePrefs,
 } from './templatePrefs';
+import { loadImportedTemplates } from '../import/persistImported';
 import { loadRuntimeUserPack } from './userPack';
 
 export function useTemplateLibrary() {
@@ -24,9 +26,15 @@ export function useTemplateLibrary() {
   const [ready, setReady] = useState(false);
 
   const reload = useCallback(async () => {
-    const [storedPrefs, runtimePack] = await Promise.all([loadTemplatePrefs(), loadRuntimeUserPack()]);
+    const [storedPrefs, runtimePack, imported] = await Promise.all([
+      loadTemplatePrefs(),
+      loadRuntimeUserPack(),
+      loadImportedTemplates(),
+    ]);
     setPrefs(storedPrefs);
-    setUserTemplates(mergeTemplatePacks(loadBundledUserTemplates(), runtimePack.templates));
+    setUserTemplates(
+      mergeTemplatePacks(mergeTemplatePacks(loadBundledUserTemplates(), runtimePack.templates), imported),
+    );
     setReady(true);
   }, []);
 
@@ -40,6 +48,7 @@ export function useTemplateLibrary() {
   }, [prefs, userTemplates]);
 
   const portraitTemplates = useMemo(() => visiblePortraitTemplates(allTemplates), [allTemplates]);
+  const landscapeTemplates = useMemo(() => visibleLandscapeTemplates(allTemplates), [allTemplates]);
 
   const persist = useCallback(async (next: TemplatePrefs) => {
     setPrefs(next);
@@ -51,6 +60,7 @@ export function useTemplateLibrary() {
     prefs,
     allTemplates,
     portraitTemplates,
+    landscapeTemplates,
     reload,
     pinTemplate: (id: string) => persist(togglePinned(prefs, id)),
     hideTemplate: (id: string) => persist(toggleHidden(prefs, id)),

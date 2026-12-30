@@ -84,6 +84,10 @@ python build_templates.py --input raw_photos --output output --source user
 
 Windows 批量导入个人照片时，把 `--input` 换成自己的文件夹即可，详见 [tools/README.md](tools/README.md)。生成后可用 `python tools/sync_user_pack.py --input <模板包目录>` 同步进 App，或把模板包放到手机文档目录 `frameline-user-pack/`。内置 20~30 个人像模板在 `app/assets/templates/`。
 
+v1.5 也可以在 App 里直接从相册导入：人像会提取姿势，合照会让你选人，没有人的照片会存成风景参考。照片只留在手机本地。
+
+自训练模型的 Colab 步骤见 [tools/training/README.md](tools/training/README.md)。没有导出权重时，App 继续使用 v1 现成模型。
+
 ## 文档
 
 | 文档 | 内容 |

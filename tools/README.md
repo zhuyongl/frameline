@@ -1,6 +1,6 @@
 # 定格线离线建库工具
 
-v1 用本目录的 Python 脚本，把 Unsplash / Pexels 免费样片或个人收藏照片处理成 App 可导入的模板包。实时引导仍全部在手机端完成，这里只做离线预处理。
+v1 用本目录的 Python 脚本，把 Unsplash / Pexels 免费样片或个人收藏照片处理成 App 可导入的模板包。实时引导仍全部在手机端完成，这里只做离线预处理。v1.5 也可以在 App 内直接从相册导入；Colab 训练脚本见 [training/README.md](training/README.md)。
 
 生成的 JSON 字段对齐 `app/src/types/template.ts` 里的 `TemplateSpec`，M3 人像模式可直接加载：
 

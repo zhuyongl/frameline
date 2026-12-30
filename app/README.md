@@ -51,7 +51,11 @@ npm run fetch-models
 npx expo run:android --device
 ```
 
-M4 改了 `frameline-vision` 的 Android / iOS 原生代码，以及抽帧清理逻辑。从 M3 升级时同样必须重新编译安装 Dev Client，不能只靠 JS 热更新：
+v1.5 增加了相册导入，以及可选的自训练 ONNX 加载。导入需要相册读取权限。合照会让你点选要提取的人；没有人的照片会存成风景参考。模板仍可筛选、收藏和屏蔽。
+
+如果要把 Colab 导出的 `composition_head.onnx` / `pose_tower.onnx` / `scene_proj.onnx` 装进手机，放到应用目录 `frameline-trained/`，或放到 `app/assets/models/` 后重新编译。没有这些文件时，构图得分和姿势推荐仍走 v1。
+
+这次改了 `frameline-vision` 原生模块，并新增 `expo-image-picker`。从 v1 升级时必须重新编译安装 Dev Client：
 
 ```bat
 cd /d D:\frameline\app

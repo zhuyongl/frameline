@@ -32,8 +32,13 @@ class FramelineVisionModule : Module() {
   private var poseLandmarker: PoseLandmarker? = null
   private var ortEnv: OrtEnvironment? = null
   private var ortSession: OrtSession? = null
+  private var compositionSession: OrtSession? = null
+  private var poseTowerSession: OrtSession? = null
+  private var sceneProjSession: OrtSession? = null
   private var poseReady = false
   private var sceneReady = false
+  private var compositionReady = false
+  private var poseTowerReady = false
   private var lastMessage = "尚未准备姿势识别"
   private val inferenceBusy = AtomicBoolean(false)
 
@@ -50,6 +55,22 @@ class FramelineVisionModule : Module() {
 
     AsyncFunction("encodeScene") { imagePath: String ->
       encodeSceneInternal(imagePath)
+    }
+
+    AsyncFunction("trainedModels") {
+      trainedModelsInternal()
+    }
+
+    AsyncFunction("scoreComposition") { embedding: List<Double> ->
+      scoreCompositionInternal(embedding)
+    }
+
+    AsyncFunction("encodePoseTower") { features: List<Double> ->
+      encodePoseTowerInternal(features)
+    }
+
+    AsyncFunction("projectScene") { embedding: List<Double> ->
+      projectSceneInternal(embedding)
     }
 
     AsyncFunction("cleanupSnapshot") { imagePath: String ->
@@ -91,6 +112,7 @@ class FramelineVisionModule : Module() {
 
     poseReady = loadPose(poseFile)
     sceneReady = loadClip(clipFile)
+    loadTrainedModels(modelsDir)
     lastMessage = when {
       poseReady && sceneReady -> "姿势识别已就绪"
       poseReady -> "场景匹配暂不可用，可手动选模板"
@@ -224,8 +246,16 @@ class FramelineVisionModule : Module() {
     } catch (_: Throwable) {
     }
     ortSession = null
+    closeSession(compositionSession)
+    compositionSession = null
+    closeSession(poseTowerSession)
+    poseTowerSession = null
+    closeSession(sceneProjSession)
+    sceneProjSession = null
     poseReady = false
     sceneReady = false
+    compositionReady = false
+    poseTowerReady = false
   }
 
   private fun loadPose(modelFile: File): Boolean {
@@ -281,13 +311,162 @@ class FramelineVisionModule : Module() {
     return mapOf(
       "poseReady" to poseReady,
       "sceneReady" to sceneReady,
+      "compositionReady" to compositionReady,
+      "poseTowerReady" to poseTowerReady,
       "message" to message,
     )
+  }
+
+  private fun trainedModelsInternal(): Map<String, Any?> {
+    return mapOf(
+      "compositionReady" to compositionReady,
+      "poseTowerReady" to poseTowerReady,
+      "message" to when {
+        compositionReady || poseTowerReady -> "已加载自训练模型"
+        else -> "未找到自训练模型，继续使用现成模型"
+      },
+    )
+  }
+
+  @Synchronized
+  private fun scoreCompositionInternal(embedding: List<Double>): Map<String, Any?> {
+    val session = compositionSession
+    if (!compositionReady || session == null) {
+      return mapOf("ok" to false, "score" to 0.0, "message" to "构图打分头未加载")
+    }
+    val vector = runVectorSession(session, embedding.toFloatVector()) ?: return mapOf(
+      "ok" to false,
+      "score" to 0.0,
+      "message" to "构图打分失败",
+    )
+    val raw = vector.firstOrNull() ?: 0f
+    val score = if (raw < 0f || raw > 1f) (1.0 / (1.0 + Math.exp(-raw.toDouble()))) else raw.toDouble()
+    return mapOf("ok" to true, "score" to score.coerceIn(0.0, 1.0), "message" to "")
+  }
+
+  @Synchronized
+  private fun encodePoseTowerInternal(features: List<Double>): Map<String, Any?> {
+    val session = poseTowerSession
+    if (!poseTowerReady || session == null) {
+      return mapOf("ok" to false, "embedding" to emptyList<Double>(), "message" to "姿势塔未加载")
+    }
+    val vector = runVectorSession(session, features.toFloatVector()) ?: return mapOf(
+      "ok" to false,
+      "embedding" to emptyList<Double>(),
+      "message" to "姿势编码失败",
+    )
+    return mapOf(
+      "ok" to true,
+      "embedding" to l2Normalize(vector).map { it.toDouble() },
+      "message" to "",
+    )
+  }
+
+  @Synchronized
+  private fun projectSceneInternal(embedding: List<Double>): Map<String, Any?> {
+    val session = sceneProjSession
+    if (session == null) {
+      return mapOf(
+        "ok" to embedding.isNotEmpty(),
+        "embedding" to embedding,
+        "message" to "",
+      )
+    }
+    val vector = runVectorSession(session, embedding.toFloatVector()) ?: return mapOf(
+      "ok" to false,
+      "embedding" to emptyList<Double>(),
+      "message" to "场景投影失败",
+    )
+    return mapOf(
+      "ok" to true,
+      "embedding" to l2Normalize(vector).map { it.toDouble() },
+      "message" to "",
+    )
+  }
+
+  private fun loadTrainedModels(modelsDir: File) {
+    copyTrainedIfPresent(COMPOSITION_FILENAME, modelsDir)
+    copyTrainedIfPresent(POSE_TOWER_FILENAME, modelsDir)
+    copyTrainedIfPresent(SCENE_PROJ_FILENAME, modelsDir)
+    compositionSession = openSession(File(modelsDir, COMPOSITION_FILENAME))
+    poseTowerSession = openSession(File(modelsDir, POSE_TOWER_FILENAME))
+    sceneProjSession = openSession(File(modelsDir, SCENE_PROJ_FILENAME))
+    compositionReady = compositionSession != null
+    poseTowerReady = poseTowerSession != null
+  }
+
+  private fun copyTrainedIfPresent(filename: String, modelsDir: File) {
+    val dest = File(modelsDir, filename)
+    if (dest.exists() && dest.length() > 1000L) {
+      return
+    }
+    val context = appContext.reactContext ?: return
+    val candidates = mutableListOf(File(File(context.filesDir, "frameline-trained"), filename))
+    val externalDir = context.getExternalFilesDir(null)
+    if (externalDir != null) {
+      candidates.add(File(File(externalDir, "frameline-trained"), filename))
+    }
+    for (source in candidates) {
+      if (source.exists() && source.length() > 1000L) {
+        source.copyTo(dest, overwrite = true)
+        return
+      }
+    }
+  }
+
+  private fun openSession(modelFile: File): OrtSession? {
+    if (!modelFile.exists() || modelFile.length() < 1000L) {
+      return null
+    }
+    var options: OrtSession.SessionOptions? = null
+    return try {
+      val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
+      options = OrtSession.SessionOptions()
+      options.setIntraOpNumThreads(2)
+      env.createSession(modelFile.absolutePath, options)
+    } catch (_: Throwable) {
+      null
+    } finally {
+      try {
+        options?.close()
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  private fun closeSession(session: OrtSession?) {
+    try {
+      session?.close()
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun runVectorSession(session: OrtSession, values: FloatArray): FloatArray? {
+    if (values.isEmpty()) {
+      return null
+    }
+    return try {
+      val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
+      val inputName = session.inputNames.iterator().next()
+      val buffer = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder())
+      buffer.asFloatBuffer().put(values)
+      buffer.rewind()
+      OnnxTensor.createTensor(env, buffer, longArrayOf(1, values.size.toLong())).use { tensor ->
+        session.run(mapOf(inputName to tensor)).use { outputs ->
+          flattenFloats(outputs[0].value).takeIf { it.isNotEmpty() }
+        }
+      }
+    } catch (_: Throwable) {
+      null
+    }
   }
 
   companion object {
     private const val POSE_FILENAME = "pose_landmarker_full.task"
     private const val CLIP_FILENAME = "mobileclip_s0_vision.onnx"
+    private const val COMPOSITION_FILENAME = "composition_head.onnx"
+    private const val POSE_TOWER_FILENAME = "pose_tower.onnx"
+    private const val SCENE_PROJ_FILENAME = "scene_proj.onnx"
     private const val MAX_DECODE_SIDE = 720
     private val POSE_URLS = listOf(
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
@@ -510,6 +689,10 @@ private fun flattenFloats(value: Any?): FloatArray {
     }
     else -> floatArrayOf()
   }
+}
+
+private fun List<Double>.toFloatVector(): FloatArray {
+  return FloatArray(size) { index -> this[index].toFloat() }
 }
 
 private fun l2Normalize(vector: FloatArray): FloatArray {

@@ -31,3 +31,14 @@
 - **路线 A**：Colab T4 单卡约 20~40 分钟；关注 Spearman 秩相关系数（SRCC）、Pearson 相关系数（PLCC）、最佳裁剪框 Top-1 命中率。
 - **路线 B**：Colab T4 单卡约 10~20 分钟；关注检索 Recall@3、Top-3 姿势多样性、实拍用户采纳率。
 - **路线 C**：Colab L4/A100 或 T4 4-bit QLoRA 约 1~3 小时；关注单步纠偏指令可执行率与左右/仰俯方向准确率。
+
+---
+
+## 四、v1.5 落地方式
+
+训练代码、Colab 笔记本和导出步骤见 [tools/training/README.md](../tools/training/README.md)。
+
+- 路线 A 导出 `composition_head.onnx`，经 `ICompositionScorer` 替换规则构图分。
+- 路线 B 导出 `pose_tower.onnx` 与可选的 `scene_proj.onnx`，经 `IPoseRetriever` 替换 MobileCLIP 点积检索。
+- 手机里没有这些文件时，继续使用 v1 现成模型，不改相机和界面主流程。
+- 仓库不附带训练权重。没有在 Colab 跑完真实数据集之前，不要把演示脚本的指标当成模型效果。

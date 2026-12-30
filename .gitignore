@@ -118,6 +118,8 @@ tools/raw_photos/*
 tools/output/*
 !tools/output/.gitkeep
 tools/.cache/
+tools/training/output/
+**/.ipynb_checkpoints/
 
 # --- Large model weights ---
 *.onnx

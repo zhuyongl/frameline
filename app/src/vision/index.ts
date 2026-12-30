@@ -7,6 +7,12 @@ export type { ICompositionScorer, IPoseRetriever } from '../types';
 export { routeLandscapeScene, subjectSignalFromLock } from './subjectRoute';
 export { ScenePoseRetriever, rankTemplatesByScene, dotProduct } from './poseRetriever';
 export {
+  RuleCompositionScorer,
+  TrainedCompositionScorer,
+  resolveCompositionScorer,
+} from './compositionScorer';
+export { TwoTowerPoseRetriever, resolvePoseRetriever } from './trainedPoseRetriever';
+export {
   INITIAL_TEMPLATE_LOCK,
   cycleLockedTemplate,
   lockTemplate,
