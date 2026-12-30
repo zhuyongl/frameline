@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CaptureMode } from '../types';
 import type { LockedSubjectPoint } from '../camera/types';
 import { useHorizon } from '../camera/useHorizon';
+import { shouldRunMotionSensors } from '../vision/sampling';
 import { routeLandscapeScene, subjectSignalFromLock } from '../vision/subjectRoute';
 import type { LandscapeTemplateId } from './landscape';
 import {
@@ -46,7 +47,7 @@ export function useLandscapeGuidance({
   guidesEnabled: boolean;
   appActive: boolean;
 }): LandscapeGuidanceView {
-  const enabled = mode === 'landscape' && guidesEnabled && appActive;
+  const enabled = mode === 'landscape' && shouldRunMotionSensors({ guidesEnabled, appActive });
   const horizon = useHorizon(enabled);
   const fsmRef = useRef<LandscapeFsmState>(INITIAL_LANDSCAPE_FSM);
   const [view, setView] = useState<LandscapeGuidanceView>(HIDDEN_VIEW);

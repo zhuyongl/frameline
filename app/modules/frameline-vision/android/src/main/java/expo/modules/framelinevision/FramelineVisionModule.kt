@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -22,6 +23,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
@@ -33,6 +35,7 @@ class FramelineVisionModule : Module() {
   private var poseReady = false
   private var sceneReady = false
   private var lastMessage = "尚未准备姿势识别"
+  private val inferenceBusy = AtomicBoolean(false)
 
   override fun definition() = ModuleDefinition {
     Name("FramelineVision")
@@ -47,6 +50,10 @@ class FramelineVisionModule : Module() {
 
     AsyncFunction("encodeScene") { imagePath: String ->
       encodeSceneInternal(imagePath)
+    }
+
+    AsyncFunction("cleanupSnapshot") { imagePath: String ->
+      cleanupSnapshotInternal(imagePath)
     }
 
     AsyncFunction("release") {
@@ -96,21 +103,17 @@ class FramelineVisionModule : Module() {
   @Synchronized
   private fun detectPoseInternal(imagePath: String): Map<String, Any?> {
     if (!poseReady || poseLandmarker == null) {
-      return mapOf(
-        "ok" to false,
-        "keypoints" to emptyList<Map<String, Double>>(),
-        "message" to "姿势识别暂不可用",
-      )
+      return poseFailure("姿势识别暂不可用")
     }
+    if (!inferenceBusy.compareAndSet(false, true)) {
+      return poseFailure("识别正忙，已跳过这一帧")
+    }
+    var bitmap: Bitmap? = null
+    var mpImage: MPImage? = null
     return try {
-      val bitmap = decodeUprightBitmap(imagePath) ?: return mapOf(
-        "ok" to false,
-        "keypoints" to emptyList<Map<String, Double>>(),
-        "message" to "这一帧看不清，请再对准一些",
-      )
-      val mpImage = BitmapImageBuilder(bitmap).build()
+      bitmap = decodeUprightBitmap(imagePath) ?: return poseFailure("这一帧看不清，请再对准一些")
+      mpImage = BitmapImageBuilder(bitmap).build()
       val result = poseLandmarker!!.detect(mpImage)
-      bitmap.recycle()
       val pose = result.landmarks().firstOrNull()
       if (pose == null || pose.size < 33) {
         mapOf(
@@ -139,42 +142,35 @@ class FramelineVisionModule : Module() {
         )
       }
     } catch (_: Throwable) {
-      mapOf(
-        "ok" to false,
-        "keypoints" to emptyList<Map<String, Double>>(),
-        "message" to "姿势识别暂时失败，请再试一次",
-      )
+      poseFailure("姿势识别暂时失败，请再试一次")
+    } finally {
+      closeQuietly(mpImage)
+      recycleQuietly(bitmap)
+      inferenceBusy.set(false)
     }
   }
 
   @Synchronized
   private fun encodeSceneInternal(imagePath: String): Map<String, Any?> {
     if (!sceneReady || ortSession == null || ortEnv == null) {
-      return mapOf(
-        "ok" to false,
-        "embedding" to emptyList<Double>(),
-        "message" to "场景匹配暂不可用，可手动选模板",
-      )
+      return sceneFailure("场景匹配暂不可用，可手动选模板")
     }
+    if (!inferenceBusy.compareAndSet(false, true)) {
+      return sceneFailure("识别正忙，已跳过这一帧")
+    }
+    var bitmap: Bitmap? = null
     return try {
-      val bitmap = decodeUprightBitmap(imagePath) ?: return mapOf(
-        "ok" to false,
-        "embedding" to emptyList<Double>(),
-        "message" to "这一帧看不清，请再对准一些",
-      )
+      bitmap = decodeUprightBitmap(imagePath) ?: return sceneFailure("这一帧看不清，请再对准一些")
       val tensorData = clipTensor(bitmap)
-      bitmap.recycle()
+      recycleQuietly(bitmap)
+      bitmap = null
       val inputName = ortSession!!.inputNames.iterator().next()
       OnnxTensor.createTensor(ortEnv, tensorData, longArrayOf(1, 3, 256, 256)).use { tensor ->
         ortSession!!.run(mapOf(inputName to tensor)).use { outputs ->
           val raw = outputs[0].value
           val vector = flattenFloats(raw)
           if (vector.size != 512) {
-            mapOf(
-              "ok" to false,
-              "embedding" to emptyList<Double>(),
-              "message" to "场景匹配暂不可用，可手动选模板",
-            )
+            sceneFailure("场景匹配暂不可用，可手动选模板")
           } else {
             val normalized = l2Normalize(vector)
             mapOf(
@@ -186,16 +182,30 @@ class FramelineVisionModule : Module() {
         }
       }
     } catch (_: Throwable) {
-      mapOf(
-        "ok" to false,
-        "embedding" to emptyList<Double>(),
-        "message" to "场景匹配暂时失败，可手动选模板",
-      )
+      sceneFailure("场景匹配暂时失败，可手动选模板")
+    } finally {
+      recycleQuietly(bitmap)
+      inferenceBusy.set(false)
+    }
+  }
+
+  private fun cleanupSnapshotInternal(imagePath: String): Boolean {
+    return try {
+      val clean = imagePath.removePrefix("file://")
+      val file = File(clean)
+      if (!file.exists()) {
+        true
+      } else {
+        file.delete()
+      }
+    } catch (_: Throwable) {
+      false
     }
   }
 
   @Synchronized
   private fun releaseInternal() {
+    inferenceBusy.set(false)
     try {
       poseLandmarker?.close()
     } catch (_: Throwable) {
@@ -239,17 +249,23 @@ class FramelineVisionModule : Module() {
     if (!modelFile.exists()) {
       return false
     }
+    var options: OrtSession.SessionOptions? = null
     return try {
       ortSession?.close()
       val env = OrtEnvironment.getEnvironment()
       ortEnv = env
-      val options = OrtSession.SessionOptions()
+      options = OrtSession.SessionOptions()
       options.setIntraOpNumThreads(2)
       ortSession = env.createSession(modelFile.absolutePath, options)
       true
     } catch (_: Throwable) {
       ortSession = null
       false
+    } finally {
+      try {
+        options?.close()
+      } catch (_: Throwable) {
+      }
     }
   }
 
@@ -264,6 +280,7 @@ class FramelineVisionModule : Module() {
   companion object {
     private const val POSE_FILENAME = "pose_landmarker_full.task"
     private const val CLIP_FILENAME = "mobileclip_s0_vision.onnx"
+    private const val MAX_DECODE_SIDE = 720
     private val POSE_URLS = listOf(
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task",
@@ -271,6 +288,41 @@ class FramelineVisionModule : Module() {
     private val CLIP_URLS = listOf(
       "https://huggingface.co/Xenova/mobileclip_s0/resolve/main/onnx/vision_model.onnx",
     )
+  }
+}
+
+private fun poseFailure(message: String): Map<String, Any?> {
+  return mapOf(
+    "ok" to false,
+    "keypoints" to emptyList<Map<String, Double>>(),
+    "message" to message,
+  )
+}
+
+private fun sceneFailure(message: String): Map<String, Any?> {
+  return mapOf(
+    "ok" to false,
+    "embedding" to emptyList<Double>(),
+    "message" to message,
+  )
+}
+
+private fun recycleQuietly(bitmap: Bitmap?) {
+  if (bitmap != null && !bitmap.isRecycled) {
+    try {
+      bitmap.recycle()
+    } catch (_: Throwable) {
+    }
+  }
+}
+
+private fun closeQuietly(image: MPImage?) {
+  if (image == null) {
+    return
+  }
+  try {
+    image.close()
+  } catch (_: Throwable) {
   }
 }
 
@@ -342,8 +394,15 @@ private fun mapFile(file: File): ByteBuffer {
 
 private fun decodeUprightBitmap(path: String): Bitmap? {
   val clean = path.removePrefix("file://")
-  val bitmap = BitmapFactory.decodeFile(clean) ?: return null
-  return try {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeFile(clean, bounds)
+  val decode = BitmapFactory.Options().apply {
+    inPreferredConfig = Bitmap.Config.ARGB_8888
+    inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, 720)
+  }
+  val bitmap = BitmapFactory.decodeFile(clean, decode) ?: return null
+  var oriented = bitmap
+  try {
     val exif = ExifInterface(clean)
     val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     val matrix = Matrix()
@@ -351,16 +410,43 @@ private fun decodeUprightBitmap(path: String): Bitmap? {
       ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
       ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
       ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-      else -> return bitmap
+      else -> {
+        return downscaleIfNeeded(bitmap, 720)
+      }
     }
     val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     if (rotated != bitmap) {
-      bitmap.recycle()
+      recycleQuietly(bitmap)
     }
-    rotated
+    oriented = rotated
+    return downscaleIfNeeded(oriented, 720)
   } catch (_: Throwable) {
-    bitmap
+    return downscaleIfNeeded(oriented, 720)
   }
+}
+
+private fun sampleSizeFor(width: Int, height: Int, maxSide: Int): Int {
+  var sample = 1
+  var longest = max(width, height)
+  while (longest / (sample * 2) >= maxSide) {
+    sample *= 2
+  }
+  return max(1, sample)
+}
+
+private fun downscaleIfNeeded(bitmap: Bitmap, maxSide: Int): Bitmap {
+  val longest = max(bitmap.width, bitmap.height)
+  if (longest <= maxSide) {
+    return bitmap
+  }
+  val scale = maxSide / longest.toFloat()
+  val width = max(1, Math.round(bitmap.width * scale))
+  val height = max(1, Math.round(bitmap.height * scale))
+  val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+  if (scaled != bitmap) {
+    recycleQuietly(bitmap)
+  }
+  return scaled
 }
 
 private fun clipTensor(bitmap: Bitmap): ByteBuffer {
@@ -370,35 +456,40 @@ private fun clipTensor(bitmap: Bitmap): ByteBuffer {
   val scale = size / min(width, height).toFloat()
   val resizedW = max(size, Math.round(width * scale))
   val resizedH = max(size, Math.round(height * scale))
-  val scaled = Bitmap.createScaledBitmap(bitmap, resizedW, resizedH, true)
-  val left = max(0, (resizedW - size) / 2)
-  val top = max(0, (resizedH - size) / 2)
-  val cropped = Bitmap.createBitmap(scaled, left, top, size, size)
-  if (scaled != bitmap && scaled != cropped) {
-    scaled.recycle()
+  var scaled: Bitmap? = null
+  var cropped: Bitmap? = null
+  try {
+    scaled = Bitmap.createScaledBitmap(bitmap, resizedW, resizedH, true)
+    val left = max(0, (resizedW - size) / 2)
+    val top = max(0, (resizedH - size) / 2)
+    cropped = Bitmap.createBitmap(scaled, left, top, size, size)
+    val pixels = IntArray(size * size)
+    cropped.getPixels(pixels, 0, size, 0, 0, size, size)
+    val buffer = ByteBuffer.allocateDirect(1 * 3 * size * size * 4).order(ByteOrder.nativeOrder())
+    val floats = buffer.asFloatBuffer()
+    val plane = size * size
+    val r = FloatArray(plane)
+    val g = FloatArray(plane)
+    val b = FloatArray(plane)
+    for (i in pixels.indices) {
+      val color = pixels[i]
+      r[i] = ((color shr 16) and 0xFF) / 255f
+      g[i] = ((color shr 8) and 0xFF) / 255f
+      b[i] = (color and 0xFF) / 255f
+    }
+    floats.put(r)
+    floats.put(g)
+    floats.put(b)
+    buffer.rewind()
+    return buffer
+  } finally {
+    if (cropped != null && cropped != bitmap && cropped != scaled) {
+      recycleQuietly(cropped)
+    }
+    if (scaled != null && scaled != bitmap) {
+      recycleQuietly(scaled)
+    }
   }
-  val pixels = IntArray(size * size)
-  cropped.getPixels(pixels, 0, size, 0, 0, size, size)
-  if (cropped != bitmap) {
-    cropped.recycle()
-  }
-  val buffer = ByteBuffer.allocateDirect(1 * 3 * size * size * 4).order(ByteOrder.nativeOrder())
-  val floats = buffer.asFloatBuffer()
-  val plane = size * size
-  val r = FloatArray(plane)
-  val g = FloatArray(plane)
-  val b = FloatArray(plane)
-  for (i in pixels.indices) {
-    val color = pixels[i]
-    r[i] = ((color shr 16) and 0xFF) / 255f
-    g[i] = ((color shr 8) and 0xFF) / 255f
-    b[i] = (color and 0xFF) / 255f
-  }
-  floats.put(r)
-  floats.put(g)
-  floats.put(b)
-  buffer.rewind()
-  return buffer
 }
 
 private fun flattenFloats(value: Any?): FloatArray {

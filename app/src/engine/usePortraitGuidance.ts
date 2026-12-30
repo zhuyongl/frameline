@@ -31,7 +31,8 @@ import {
   type PortraitFsmOutput,
   type PortraitFsmState,
 } from './portraitFsm';
-import { usePortraitVision } from './usePortraitVision';
+import { usePortraitVision, type VisionDiagnostics } from './usePortraitVision';
+import { shouldRunPortraitVision } from '../vision/sampling';
 
 const STABLE_MS = 600;
 
@@ -45,6 +46,7 @@ export interface PortraitGuidanceView extends PortraitFsmOutput {
   statusText: string | null;
   poseReady: boolean;
   sceneReady: boolean;
+  diagnostics: VisionDiagnostics;
 }
 
 const HIDDEN_VIEW: PortraitGuidanceView = {
@@ -71,6 +73,15 @@ const HIDDEN_VIEW: PortraitGuidanceView = {
   statusText: null,
   poseReady: false,
   sceneReady: false,
+  diagnostics: {
+    poseLatencyMs: 0,
+    sceneLatencyMs: 0,
+    frameLatencyMs: 0,
+    sampleIntervalMs: 280,
+    droppedFrames: 0,
+    skippedFrames: 0,
+    processedFrames: 0,
+  },
 };
 
 export function usePortraitGuidance({
@@ -96,7 +107,7 @@ export function usePortraitGuidance({
   selectTemplate: (id: string) => void;
   reRecommend: () => void;
 } {
-  const enabled = mode === 'portrait' && guidesEnabled && appActive;
+  const enabled = shouldRunPortraitVision({ mode, guidesEnabled, appActive });
   const templates = useMemo(() => loadBuiltinPortraitTemplates(), []);
   const retriever = useMemo(() => new ScenePoseRetriever(templates), [templates]);
   const horizon = useHorizon(enabled);
@@ -373,6 +384,7 @@ export function usePortraitGuidance({
         statusText: vision.statusText,
         poseReady: vision.poseReady,
         sceneReady: vision.sceneReady,
+        diagnostics: vision.diagnostics,
       });
     };
 
@@ -396,6 +408,7 @@ export function usePortraitGuidance({
     vision.sceneEmbedding,
     vision.sceneReady,
     vision.statusText,
+    vision.lastSampleAt,
   ]);
 
   return {

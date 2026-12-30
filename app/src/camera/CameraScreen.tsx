@@ -29,7 +29,7 @@ import {
 import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
 import { useLandscapeGuidance } from '../engine/useLandscapeGuidance';
 import { usePortraitGuidance } from '../engine/usePortraitGuidance';
-import { LandscapeOverlay, PortraitHud, PortraitOverlay, usePortraitHudState } from '../overlay';
+import { DiagnosticsHud, LandscapeOverlay, PortraitHud, PortraitOverlay, usePortraitHudState } from '../overlay';
 import type { CaptureMode } from '../types';
 import { routeLandscapeScene } from '../vision/subjectRoute';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
@@ -145,6 +145,7 @@ export function CameraScreen() {
   const [capturing, setCapturing] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [manualPortraitTemplateId, setManualPortraitTemplateId] = useState<string | null>(null);
+  const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
   const portraitHud = usePortraitHudState();
 
   const modeRef = useRef(mode);
@@ -689,6 +690,11 @@ export function CameraScreen() {
           </Text>
         </View>
       ) : null}
+      <DiagnosticsHud
+        visible={diagnosticsVisible}
+        diagnostics={mode === 'portrait' ? portraitGuidance.diagnostics : null}
+        visionActive={mode === 'portrait' && guidesEnabled && appActive}
+      />
     </View>
   );
 
@@ -704,7 +710,13 @@ export function CameraScreen() {
         },
       ]}
     >
-      <Text style={styles.brand}>定格线</Text>
+      <Pressable
+        onLongPress={() => setDiagnosticsVisible((current) => !current)}
+        delayLongPress={520}
+        hitSlop={8}
+      >
+        <Text style={styles.brand}>定格线</Text>
+      </Pressable>
       <Text style={styles.modeBadge}>{modeLabel}</Text>
       {mode === 'landscape' ? (
         <View style={styles.landscapeTools}>

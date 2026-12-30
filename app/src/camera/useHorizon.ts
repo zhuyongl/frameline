@@ -9,6 +9,8 @@ import {
 } from './horizon';
 
 const UPDATE_MS = 16;
+const UI_EMIT_MS = 32;
+const ROLL_EMIT_DELTA = 0.12;
 const SHAKE_DEG_PER_SEC = 85;
 
 export interface HorizonState extends HorizonReading {
@@ -34,6 +36,9 @@ export function useHorizon(enabled: boolean): HorizonState {
     }
 
     let active = true;
+    let lastEmitAt = 0;
+    let lastRoll = 0;
+    let lastShaking = false;
     DeviceMotion.setUpdateInterval(UPDATE_MS);
     void DeviceMotion.requestPermissionsAsync();
     const subscription = DeviceMotion.addListener((measurement) => {
@@ -47,6 +52,15 @@ export function useHorizon(enabled: boolean): HorizonState {
       const reading = computeHorizonRoll(gravity);
       const rollDeg = emaRef.current.next(reading.rollDeg);
       const shaking = rotationRateMagnitude(measurement.rotationRate) >= SHAKE_DEG_PER_SEC;
+      const now = Date.now();
+      const rollChanged = Math.abs(rollDeg - lastRoll) >= ROLL_EMIT_DELTA;
+      const shakingChanged = shaking !== lastShaking;
+      if (!rollChanged && !shakingChanged && now - lastEmitAt < UI_EMIT_MS) {
+        return;
+      }
+      lastEmitAt = now;
+      lastRoll = rollDeg;
+      lastShaking = shaking;
       setHorizon({
         ...reading,
         rollDeg,

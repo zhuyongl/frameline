@@ -20,6 +20,10 @@ class FramelineVisionModule extends NativeModule<{}> {
   async release() {
     return true;
   }
+
+  async cleanupSnapshot(_imagePath: string) {
+    return true;
+  }
 }
 
 export default registerWebModule(FramelineVisionModule, 'FramelineVision');

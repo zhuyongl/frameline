@@ -3,14 +3,32 @@ import type { CameraRef } from 'react-native-vision-camera';
 
 import type { PoseKeypoint } from '../types';
 import {
+  cleanupSnapshot,
   detectPoseFromImage,
   encodeSceneFromImage,
   prepareNativeVision,
   releaseNativeVision,
 } from '../vision/nativeVision';
+import {
+  INITIAL_SAMPLING_STATE,
+  adaptSamplingInterval,
+  noteDroppedFrame,
+  noteSkippedFrame,
+  resetSamplingState,
+  type SamplingState,
+} from '../vision/sampling';
 
-const SAMPLE_MS = 280;
 const DEFAULT_SCENE_INTERVAL_MS = 1800;
+
+export interface VisionDiagnostics {
+  poseLatencyMs: number;
+  sceneLatencyMs: number;
+  frameLatencyMs: number;
+  sampleIntervalMs: number;
+  droppedFrames: number;
+  skippedFrames: number;
+  processedFrames: number;
+}
 
 export interface PortraitVisionState {
   ready: boolean;
@@ -21,7 +39,18 @@ export interface PortraitVisionState {
   sceneEmbedding: Float32Array | null;
   lastSampleAt: number;
   lastSceneAt: number;
+  diagnostics: VisionDiagnostics;
 }
+
+const IDLE_DIAGNOSTICS: VisionDiagnostics = {
+  poseLatencyMs: 0,
+  sceneLatencyMs: 0,
+  frameLatencyMs: 0,
+  sampleIntervalMs: INITIAL_SAMPLING_STATE.intervalMs,
+  droppedFrames: 0,
+  skippedFrames: 0,
+  processedFrames: 0,
+};
 
 const IDLE_VISION: PortraitVisionState = {
   ready: false,
@@ -32,7 +61,20 @@ const IDLE_VISION: PortraitVisionState = {
   sceneEmbedding: null,
   lastSampleAt: 0,
   lastSceneAt: 0,
+  diagnostics: IDLE_DIAGNOSTICS,
 };
+
+function diagnosticsFrom(sampling: SamplingState, poseLatencyMs: number, sceneLatencyMs: number, frameLatencyMs: number): VisionDiagnostics {
+  return {
+    poseLatencyMs,
+    sceneLatencyMs,
+    frameLatencyMs,
+    sampleIntervalMs: sampling.intervalMs,
+    droppedFrames: sampling.droppedFrames,
+    skippedFrames: sampling.skippedFrames,
+    processedFrames: sampling.processedFrames,
+  };
+}
 
 export function usePortraitVision({
   enabled,
@@ -53,13 +95,22 @@ export function usePortraitVision({
   const wantSceneRef = useRef(wantSceneEmbedding);
   const sceneIntervalRef = useRef(sceneIntervalMs);
   const lastSceneEncodeAtRef = useRef(0);
+  const samplingRef = useRef<SamplingState>(resetSamplingState());
+  const generationRef = useRef(0);
+  const enabledRef = useRef(enabled);
   wantSceneRef.current = wantSceneEmbedding;
   sceneIntervalRef.current = sceneIntervalMs;
+  enabledRef.current = enabled;
 
   useEffect(() => {
+    generationRef.current += 1;
+    const generation = generationRef.current;
+    samplingRef.current = resetSamplingState();
+    embeddingRef.current = null;
+    lastSceneEncodeAtRef.current = 0;
+
     if (!enabled) {
-      embeddingRef.current = null;
-      lastSceneEncodeAtRef.current = 0;
+      inFlightRef.current = false;
       setState(IDLE_VISION);
       void releaseNativeVision();
       return;
@@ -69,9 +120,10 @@ export function usePortraitVision({
     setState((current) => ({
       ...current,
       statusText: '正在准备姿势识别…',
+      diagnostics: IDLE_DIAGNOSTICS,
     }));
     void prepareNativeVision().then((result) => {
-      if (cancelled) {
+      if (cancelled || generation !== generationRef.current) {
         return;
       }
       setState((current) => ({
@@ -85,6 +137,8 @@ export function usePortraitVision({
 
     return () => {
       cancelled = true;
+      generationRef.current += 1;
+      inFlightRef.current = false;
       void releaseNativeVision();
     };
   }, [enabled]);
@@ -94,62 +148,142 @@ export function usePortraitVision({
       return;
     }
 
-    const timer = setInterval(() => {
-      if (inFlightRef.current) {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const generation = generationRef.current;
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) {
         return;
       }
+      if (timer) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        void runSample();
+      }, delayMs);
+    };
+
+    const runSample = async () => {
+      if (cancelled || generation !== generationRef.current || !enabledRef.current) {
+        return;
+      }
+      if (inFlightRef.current) {
+        samplingRef.current = noteDroppedFrame(samplingRef.current);
+        setState((current) => ({
+          ...current,
+          diagnostics: diagnosticsFrom(
+            samplingRef.current,
+            current.diagnostics.poseLatencyMs,
+            current.diagnostics.sceneLatencyMs,
+            current.diagnostics.frameLatencyMs,
+          ),
+        }));
+        return;
+      }
+
       const camera = cameraRef.current;
       if (!camera) {
+        samplingRef.current = noteSkippedFrame(samplingRef.current);
+        scheduleNext(samplingRef.current.intervalMs);
         return;
       }
+
       inFlightRef.current = true;
-      void (async () => {
-        try {
-          const snapshot = await camera.takeSnapshot();
-          const path = await snapshot.saveToTemporaryFileAsync('jpg', 62);
-          const pose = await detectPoseFromImage(path);
-          let embedding = embeddingRef.current;
-          let lastSceneAt = lastSceneEncodeAtRef.current;
-          const now = Date.now();
-          const sceneDue =
-            wantSceneRef.current &&
-            (!embeddingRef.current || now - lastSceneEncodeAtRef.current >= sceneIntervalRef.current);
-          if (sceneDue) {
-            const scene = await encodeSceneFromImage(path);
-            if (scene.embedding) {
-              embedding = scene.embedding;
-              embeddingRef.current = scene.embedding;
-              lastSceneEncodeAtRef.current = now;
-              lastSceneAt = now;
-            }
+      const startedAt = Date.now();
+      let snapshotPath: string | null = null;
+      try {
+        const snapshot = await camera.takeSnapshot();
+        snapshotPath = await snapshot.saveToTemporaryFileAsync('jpg', 62);
+        if (cancelled || generation !== generationRef.current || !enabledRef.current) {
+          samplingRef.current = noteSkippedFrame(samplingRef.current);
+          return;
+        }
+
+        const poseStarted = Date.now();
+        const pose = await detectPoseFromImage(snapshotPath);
+        const poseLatencyMs = Date.now() - poseStarted;
+
+        let embedding = embeddingRef.current;
+        let lastSceneAt = lastSceneEncodeAtRef.current;
+        let sceneLatencyMs = 0;
+        const now = Date.now();
+        const sceneDue =
+          wantSceneRef.current &&
+          (!embeddingRef.current || now - lastSceneEncodeAtRef.current >= sceneIntervalRef.current);
+        if (sceneDue) {
+          const sceneStarted = Date.now();
+          const scene = await encodeSceneFromImage(snapshotPath);
+          sceneLatencyMs = Date.now() - sceneStarted;
+          if (scene.embedding) {
+            embedding = scene.embedding;
+            embeddingRef.current = scene.embedding;
+            lastSceneEncodeAtRef.current = now;
+            lastSceneAt = now;
           }
-          setState((current) => ({
-            ...current,
-            keypoints: pose.keypoints,
-            sceneEmbedding: embedding,
-            lastSceneAt,
-            statusText:
-              current.poseReady || current.sceneReady
-                ? pose.keypoints
-                  ? current.statusText && current.statusText.includes('手动')
-                    ? current.statusText
-                    : null
-                  : pose.message || current.statusText
-                : current.statusText,
-            lastSampleAt: Date.now(),
-          }));
-        } catch {
+        }
+
+        const frameLatencyMs = Date.now() - startedAt;
+        samplingRef.current = adaptSamplingInterval(samplingRef.current, frameLatencyMs);
+
+        if (cancelled || generation !== generationRef.current || !enabledRef.current) {
+          return;
+        }
+
+        setState((current) => ({
+          ...current,
+          keypoints: pose.keypoints,
+          sceneEmbedding: embedding,
+          lastSceneAt,
+          statusText:
+            current.poseReady || current.sceneReady
+              ? pose.keypoints
+                ? current.statusText && current.statusText.includes('手动')
+                  ? current.statusText
+                  : null
+                : pose.message || current.statusText
+              : current.statusText,
+          lastSampleAt: Date.now(),
+          diagnostics: diagnosticsFrom(
+            samplingRef.current,
+            poseLatencyMs,
+            sceneLatencyMs,
+            frameLatencyMs,
+          ),
+        }));
+      } catch {
+        samplingRef.current = noteSkippedFrame(samplingRef.current);
+        if (!cancelled && generation === generationRef.current && enabledRef.current) {
           setState((current) => ({
             ...current,
             statusText: current.statusText ?? '取景识别暂时中断，请稍后再试',
+            diagnostics: diagnosticsFrom(
+              samplingRef.current,
+              current.diagnostics.poseLatencyMs,
+              current.diagnostics.sceneLatencyMs,
+              current.diagnostics.frameLatencyMs,
+            ),
           }));
-        } finally {
-          inFlightRef.current = false;
         }
-      })();
-    }, SAMPLE_MS);
+      } finally {
+        if (snapshotPath) {
+          void cleanupSnapshot(snapshotPath);
+        }
+        inFlightRef.current = false;
+        if (!cancelled && generation === generationRef.current && enabledRef.current) {
+          scheduleNext(samplingRef.current.intervalMs);
+        }
+      }
+    };
 
-    return () => clearInterval(timer);
+    scheduleNext(samplingRef.current.intervalMs);
+
+    return () => {
+      cancelled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
   }, [cameraReady, cameraRef, enabled]);
 
   return state;

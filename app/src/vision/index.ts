@@ -30,5 +30,14 @@ export {
   stepSceneChange,
   type RecommendMode,
 } from './sceneChange';
+export {
+  BASE_SAMPLE_MS,
+  INITIAL_SAMPLING_STATE,
+  adaptSamplingInterval,
+  resetSamplingState,
+  shouldRunMotionSensors,
+  shouldRunPortraitVision,
+  type SamplingState,
+} from './sampling';
 
 export const VISION_MODULE = 'vision' as const;

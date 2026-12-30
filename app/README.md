@@ -15,7 +15,7 @@ React Native（TypeScript）+ Expo Dev Client 移动端工程。日常在 Window
 | `src/engine/` | `IDLE → STEP1_FRAMING → STEP2_POSE → CLEAN_CAPTURE` 状态机与滞回 | M2–M3 |
 | `src/overlay/` | Skia 水平线、构图虚线、柔滑人形轮廓与方向箭头 | M2–M3 |
 | `src/storage/` | SQLite 模板库、512d 向量与内置资源加载 | M3 |
-| `src/services/` | P1 OpenAI 兼容协议按需深度点评 | M4 |
+| `src/services/` | P1 OpenAI 兼容协议按需深度点评 | 后续 |
 | `src/types/` | `TemplateSpec`、`GuidanceStep`、`GuidanceState` 等共享类型 | 即日起可供 M1 引用 |
 
 ## 本地运行
@@ -27,6 +27,8 @@ M1 已接入 VisionCamera v5：实时预览、0.5x / 1x / 2x / 3x 焦段、点�
 M2 在「风景」模式加入 60Hz 水平虚线、点按锁定主体 / 纯大风光分流、三分 / 对称 / 黄金 / 引导四种构图，以及达标变绿、轻震、滞回淡出。辅助线只画在预览层，不会写入原图。「人像」模式不显示这些风景引导。
 
 M3 在「人像」模式加入 28 个内置模板、按场景手动挑选、拍摄中智能推荐并锁定、左上角参考小图，以及先构图后姿势的两步虚线引导。自动推荐模式下，场景明显变化并持续约 1.5 秒后会重新匹配；手动选定的模板不会被自动覆盖，点「自动推荐」可回到自动模式。姿势识别使用 MediaPipe Pose Landmarker，场景匹配使用 MobileCLIP-S0。模型权重不入库：可先执行 `npm run fetch-models` 预下载，或在首次进入人像模式时由 App 下载并缓存到本地。
+
+M4 针对连续拍摄做了发热与内存收敛：同一时刻只处理一帧，抽帧临时文件用完即删，切后台 / 隐藏辅助 / 切到「风景」时立即停掉人像推理和对应传感器。延迟升高时会自动拉长采样间隔，延迟回落后再恢复。长按顶部「定格线」可打开默认关闭的压测诊断条，查看姿势 / 场景耗时、当前采样间隔和丢帧数。
 
 ```bash
 npm install
@@ -47,20 +49,111 @@ npm run fetch-models
 npx expo run:android --device
 ```
 
+M4 改了 `frameline-vision` 的 Android / iOS 原生代码，以及抽帧清理逻辑。从 M3 升级时同样必须重新编译安装 Dev Client，不能只靠 JS 热更新：
+
+```bat
+cd /d D:\frameline\app
+git pull
+npm install
+npm run fetch-models
+npx expo run:android --device
+```
+
 `fetch-models` 会把 `pose_landmarker_full.task` 与 `mobileclip_s0_vision.onnx` 下载到 `assets/models/`，这两个文件不会提交到 Git。若跳过这一步，首次进入「人像」模式时 App 会尝试联网下载并缓存；下载失败时仍可手动选模板拍照，取景框只显示短中文状态，不会弹出原生堆栈。
 
-类型检查与构图 / 滞回单测：
+类型检查与构图 / 滞回 / 采样单测：
 
 ```bash
 npm run typecheck
 npm test
 ```
 
+## Android 连续拍摄压测（Windows）
+
+目标：人像模式连续取景 10~15 分钟，预览不冻住，手机不明显烫手卡顿。切后台、点「隐藏辅助」、切到「风景」后，人像推理应马上停住。
+
+1. 用 USB 连接已安装本版本 Dev Client 的 Android 真机，确认在线：
+
+```bat
+adb devices
+```
+
+2. 如刚改过原生代码，先重新安装：
+
+```bat
+cd /d D:\frameline\app
+npx expo run:android --device
+```
+
+3. 启动开发服务后，在手机上打开「人像」模式，长按顶部「定格线」打开压测诊断条。正常情况下姿势耗时大约几十毫秒，采样间隔会在延迟升高时变大。
+
+```bat
+npx expo start --dev-client
+```
+
+4. 连续拍摄 10~15 分钟，期间可穿插拍照、隐藏辅助、切风景、切后台再回来。另开一个命令行窗口记录内存和温度：
+
+```bat
+adb shell dumpsys meminfo com.frameline.app
+adb shell dumpsys thermalservice
+adb shell dumpsys battery
+```
+
+建议开始、第 5 分钟、第 10 分钟、第 15 分钟各记一次。`meminfo` 里的 `TOTAL PSS` 不应持续攀升；`thermalservice` / `battery` 温度可以升高，但不应出现明显降频卡死或预览停住。压测结束后再执行一次：
+
+```bat
+adb shell dumpsys meminfo com.frameline.app
+```
+
+若只改了 TypeScript、没有改 `modules/frameline-vision` 或其它原生依赖，已安装的 M4 Dev Client 可以只跑 `npx expo start --dev-client`。本次 M4 含原生变更，必须重新执行 `npx expo run:android --device`。
+
 ## iOS
 
-```bash
+Windows 无法本地编译 iOS，需要 Apple Developer 账号，并通过 EAS Build 云端打包。当前仓库的 iOS 姿态识别走 Apple Vision，输出与模板一致的 33 点归一化坐标。场景向量优先加载 Core ML 版 MobileCLIP；若安装包里没有该模型，会降级为手动选模板，保证工程能干净通过 CocoaPods / EAS，而不会去拉已经失效的 ONNX Runtime iOS Pod 下载地址。
+
+本 Linux 开发环境没有 Xcode，因此不能在这里完成 iOS 编译或真机安装。请在 Windows 上提交 EAS 云构建，再用生成的安装包验证。
+
+### 1. 登录并注册 iPhone
+
+```bat
+cd /d D:\frameline\app
 npx eas-cli login
+npx eas-cli device:create
+```
+
+按提示用 iPhone 打开注册链接，把这台设备加入 Ad Hoc 名单。`preview` 配置走内部发行（Ad Hoc），只有登记过的设备能安装。
+
+### 2. 打可直接装到 iPhone 的预览包
+
+这是 Windows 上把 App 装进主力 iPhone 的推荐路径，不需要开发服务：
+
+```bat
+npx eas-cli build --platform ios --profile preview
+```
+
+构建完成后，用 iPhone 打开 Expo 提供的安装链接即可。若提示未登记设备，先重新执行 `npx eas-cli device:create`。
+
+### 3. 开发包与模拟器
+
+真机开发包（需要电脑跑 Metro）：
+
+```bat
 npx eas-cli build --platform ios --profile development
 ```
 
-安装开发包后，用 `npx expo start --dev-client` 连接同一局域网或隧道。
+安装后用 `npx expo start --dev-client` 连接同一局域网或隧道。
+
+如果以后在 macOS 上调试模拟器：
+
+```bat
+npx eas-cli build --platform ios --profile development-simulator
+```
+
+正式上架包使用 `--profile production`。`eas.json` 里 `development` / `preview` 的 Android 产物是 APK，`production` 为 AAB。
+
+### 4. iOS 仍需真机确认的事项
+
+- EAS 云构建能否完成 CocoaPods 安装与签名。
+- iPhone 上 Apple Vision 是否稳定给出 33 点，两步人像引导是否可用。
+- 没有 Core ML 场景模型时，手动选模板、构图引导和干净原图保存是否正常。
+- 切后台、隐藏辅助、切到风景后，诊断条是否显示识别已暂停。
