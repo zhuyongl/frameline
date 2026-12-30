@@ -372,6 +372,9 @@ export function usePortraitGuidance({
         keypoints,
         template,
         currentZoom,
+        pitchDeg: horizon.pitchDeg,
+        tooDark: vision.tooDark,
+        headIntrusion: vision.headIntrusion,
       });
       fsmRef.current = output.state;
       if (output.haptic) {
@@ -401,6 +404,7 @@ export function usePortraitGuidance({
   }, [
     currentZoom,
     enabled,
+    horizon.pitchDeg,
     horizon.reliable,
     horizon.rollDeg,
     horizon.shaking,
@@ -416,6 +420,8 @@ export function usePortraitGuidance({
     vision.sceneEmbedding,
     vision.sceneReady,
     vision.statusText,
+    vision.tooDark,
+    vision.headIntrusion,
     vision.lastSampleAt,
   ]);
 

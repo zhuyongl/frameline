@@ -15,6 +15,8 @@ export type DeviceHold = 'portrait' | 'landscape-left' | 'landscape-right' | 'po
 export interface HorizonReading {
   /** 相对当前握持方向的残余倾角，单位度。正值表示屏幕右侧偏低（顺时针歪）。 */
   rollDeg: number;
+  /** 镜头俯仰，单位度。0 为平视，正值表示镜头朝上（仰拍），负值表示朝下（俯拍）。 */
+  pitchDeg: number;
   hold: DeviceHold;
   /** 手机接近平放时重力的 XY 分量太小，倾角不可靠。 */
   reliable: boolean;
@@ -32,9 +34,22 @@ export function computeHorizonRoll(gravity: GravitySample): HorizonReading {
   const residual = gravityAngle - snapped;
   return {
     rollDeg: residual * RAD_TO_DEG,
+    pitchDeg: computePitchDeg(gravity),
     hold: holdFromSnap(snapped),
     reliable,
   };
+}
+
+/**
+ * 由重力向量估计镜头俯仰。
+ * 竖握平视时 z ≈ 0；仰拍时镜头朝上，按当前坐标系 z 为负。
+ */
+export function computePitchDeg(gravity: GravitySample): number {
+  const planar = Math.hypot(gravity.x, gravity.y);
+  if (planar < 1e-3 && Math.abs(gravity.z) < 1e-3) {
+    return 0;
+  }
+  return Math.atan2(-gravity.z, Math.max(planar, 1e-3)) * RAD_TO_DEG;
 }
 
 function holdFromSnap(snapped: number): DeviceHold {

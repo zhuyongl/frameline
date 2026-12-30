@@ -77,6 +77,7 @@ import {
   saveGuideVisibility,
   saveLandscapeTemplate,
 } from './persist';
+import { usePreviewBrightness } from './usePreviewBrightness';
 import {
   guideVisibilityLabel,
   nextGuideVisibility,
@@ -204,6 +205,11 @@ export function CameraScreen() {
   exposureRangeRef.current = exposureRange;
   focusRef.current = focus;
 
+  const landscapeTooDark = usePreviewBrightness({
+    enabled: mode === 'landscape' && guidesEnabled && appActive && cameraReady,
+    cameraRef,
+    cameraReady,
+  });
   const landscapeGuidance = useLandscapeGuidance({
     mode,
     lockedSubject,
@@ -211,6 +217,7 @@ export function CameraScreen() {
     guidesEnabled,
     appActive,
     currentZoom: displayZoom,
+    tooDark: landscapeTooDark,
   });
   const portraitGuidance = usePortraitGuidance({
     mode,

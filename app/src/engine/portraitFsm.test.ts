@@ -122,4 +122,27 @@ describe('portrait two-step state machine', () => {
     assert.equal(output.state.phase, 'step1');
     assert.equal(output.guidesVisible, true);
   });
+
+  it('restores framing guides immediately when the scene becomes too dark', () => {
+    let output = stepPortraitFsm(INITIAL_PORTRAIT_FSM, { ...alignedInput, now: 0 });
+    output = stepPortraitFsm(output.state, { ...alignedInput, now: ALIGN_HOLD_MS });
+    output = stepPortraitFsm(output.state, {
+      ...alignedInput,
+      now: ALIGN_HOLD_MS + ALIGN_FLASH_MS,
+    });
+    output = stepPortraitFsm(output.state, {
+      ...alignedInput,
+      now: ALIGN_HOLD_MS * 2 + ALIGN_FLASH_MS,
+    });
+    output = stepPortraitFsm(output.state, {
+      ...alignedInput,
+      now: ALIGN_HOLD_MS * 2 + ALIGN_FLASH_MS * 2,
+    });
+    assert.equal(output.state.phase, 'clean');
+
+    output = stepPortraitFsm(output.state, { ...alignedInput, tooDark: true, now: 5000 });
+    assert.equal(output.state.phase, 'step1');
+    assert.equal(output.guidesVisible, true);
+    assert.equal(output.snapshot.step?.id, 'dark');
+  });
 });

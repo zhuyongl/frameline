@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { computeHorizonRoll, horizonLineAngleDeg, isHorizonLevel } from './horizon';
+import { computeHorizonRoll, computePitchDeg, horizonLineAngleDeg, isHorizonLevel } from './horizon';
 
 describe('computeHorizonRoll', () => {
   it('reports near-zero roll when held upright in portrait', () => {
@@ -35,5 +35,12 @@ describe('computeHorizonRoll', () => {
     assert.equal(isHorizonLevel(1.1, 1.2), true);
     assert.equal(isHorizonLevel(1.3, 1.2), false);
     assert.equal(horizonLineAngleDeg(4), -4);
+  });
+
+  it('reports near-zero pitch when held upright, and positive pitch when looking up', () => {
+    assert.ok(Math.abs(computePitchDeg({ x: 0, y: -9.8, z: 0 })) < 0.2);
+    assert.ok(computePitchDeg({ x: 0, y: -8.6, z: -4.6 }) > 20);
+    assert.ok(computePitchDeg({ x: 0, y: -8.6, z: 4.6 }) < -20);
+    assert.ok(computeHorizonRoll({ x: 0, y: -9.8, z: 0 }).pitchDeg === 0);
   });
 });

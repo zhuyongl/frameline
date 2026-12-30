@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { CameraRef } from 'react-native-vision-camera';
 
 import type { PoseKeypoint } from '../types';
+import { statsFromSnapshot } from '../vision/snapshotStats';
 import {
   cleanupSnapshot,
   detectPoseFromImage,
@@ -39,6 +40,8 @@ export interface PortraitVisionState {
   sceneEmbedding: Float32Array | null;
   lastSampleAt: number;
   lastSceneAt: number;
+  tooDark: boolean;
+  headIntrusion: boolean;
   diagnostics: VisionDiagnostics;
 }
 
@@ -61,6 +64,8 @@ const IDLE_VISION: PortraitVisionState = {
   sceneEmbedding: null,
   lastSampleAt: 0,
   lastSceneAt: 0,
+  tooDark: false,
+  headIntrusion: false,
   diagnostics: IDLE_DIAGNOSTICS,
 };
 
@@ -96,6 +101,7 @@ export function usePortraitVision({
   const sceneIntervalRef = useRef(sceneIntervalMs);
   const lastSceneEncodeAtRef = useRef(0);
   const samplingRef = useRef<SamplingState>(resetSamplingState());
+  const tooDarkRef = useRef(false);
   const generationRef = useRef(0);
   const enabledRef = useRef(enabled);
   wantSceneRef.current = wantSceneEmbedding;
@@ -106,6 +112,7 @@ export function usePortraitVision({
     generationRef.current += 1;
     const generation = generationRef.current;
     samplingRef.current = resetSamplingState();
+    tooDarkRef.current = false;
     embeddingRef.current = null;
     lastSceneEncodeAtRef.current = 0;
 
@@ -194,6 +201,10 @@ export function usePortraitVision({
       let snapshotPath: string | null = null;
       try {
         const snapshot = await camera.takeSnapshot();
+        const earlyStats = statsFromSnapshot(snapshot, null, tooDarkRef.current);
+        if (earlyStats) {
+          tooDarkRef.current = earlyStats.tooDark;
+        }
         snapshotPath = await snapshot.saveToTemporaryFileAsync('jpg', 62);
         if (cancelled || generation !== generationRef.current || !enabledRef.current) {
           samplingRef.current = noteSkippedFrame(samplingRef.current);
@@ -203,6 +214,11 @@ export function usePortraitVision({
         const poseStarted = Date.now();
         const pose = await detectPoseFromImage(snapshotPath);
         const poseLatencyMs = Date.now() - poseStarted;
+        const frameStats =
+          statsFromSnapshot(snapshot, pose.keypoints, tooDarkRef.current) ?? earlyStats;
+        if (frameStats) {
+          tooDarkRef.current = frameStats.tooDark;
+        }
 
         let embedding = embeddingRef.current;
         let lastSceneAt = lastSceneEncodeAtRef.current;
@@ -235,6 +251,8 @@ export function usePortraitVision({
           keypoints: pose.keypoints,
           sceneEmbedding: embedding,
           lastSceneAt,
+          tooDark: frameStats?.tooDark ?? current.tooDark,
+          headIntrusion: frameStats?.headIntrusion ?? false,
           statusText:
             current.poseReady || current.sceneReady
               ? pose.keypoints

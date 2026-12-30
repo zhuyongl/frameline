@@ -16,6 +16,12 @@ describe('portrait crop and background warnings', () => {
     assert.match(warning?.message ?? '', /路灯|树枝/);
   });
 
+  it('prefers a detected object above the head over the headroom fallback', () => {
+    const warning = detectPortraitWarnings(blankPose(), 0.12, null, true);
+    assert.equal(warning?.id, 'bg-intrusion');
+    assert.match(warning?.message ?? '', /往旁边移/);
+  });
+
   it('warns when the frame cuts through a knee', () => {
     const pose = blankPose();
     pose[POSE.leftKnee] = { x: 0.46, y: 0.98, z: 0, visibility: 0.95 };

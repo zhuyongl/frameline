@@ -108,4 +108,40 @@ describe('portrait framing and pose tolerance', () => {
     assert.equal(cropped.aligned, false);
     assert.match(cropped.step.message, /膝盖/);
   });
+
+  it('keeps a single dark-scene exposure hint when the preview is too dark', () => {
+    const template = templateById('street-01');
+    const person = observePerson(clonePose(template));
+    assert.ok(person);
+    const result = evaluatePortraitStep1({
+      rollDeg: 0.2,
+      horizonReliable: true,
+      shaking: false,
+      person,
+      template,
+      currentZoom: template.framingSpec.recommendedZoom,
+      tooDark: true,
+    });
+    assert.equal(result.aligned, false);
+    assert.equal(result.step.id, 'dark');
+    assert.match(result.step.message, /调亮|滑动/);
+  });
+
+  it('asks for eye-level framing before zoom when the camera pitch misses the shot', () => {
+    const template = templateById('street-01');
+    const person = observePerson(clonePose(template));
+    assert.ok(person);
+    const result = evaluatePortraitStep1({
+      rollDeg: 0.2,
+      horizonReliable: true,
+      shaking: false,
+      person,
+      template,
+      currentZoom: 1,
+      pitchDeg: -18,
+    });
+    assert.equal(result.aligned, false);
+    assert.match(result.step.message, /平视/);
+    assert.doesNotMatch(result.step.message, /切到/);
+  });
 });

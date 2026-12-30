@@ -40,7 +40,11 @@ export function detectPortraitWarnings(
   keypoints: PoseKeypoint[] | null,
   headroom: number | null,
   templateKeypoints: PoseKeypoint[] | null = null,
+  headIntrusion = false,
 ): PortraitWarning | null {
+  if (headIntrusion) {
+    return { id: 'bg-intrusion', message: '往旁边移一点，避开头顶的路灯或树枝' };
+  }
   if (headroom != null && headroom < HEADROOM_INTRUSION) {
     return { id: 'bg-intrusion', message: '头顶留白太少，留意别让路灯或树枝穿出来' };
   }

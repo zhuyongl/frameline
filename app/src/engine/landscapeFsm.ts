@@ -74,7 +74,8 @@ export function stepLandscapeFsm(
   } else if (next.phase === 'clean') {
     if (isExitMisaligned(evalResult, input.shaking)) {
       const pendingSince = next.pendingSince ?? input.now;
-      if (input.now - pendingSince >= REALIGN_HOLD_MS) {
+      const holdMs = evalResult.step.id === 'dark' ? 0 : REALIGN_HOLD_MS;
+      if (input.now - pendingSince >= holdMs) {
         next = { phase: 'guiding', pendingSince: null, alignedAt: null };
       } else {
         next = { ...next, pendingSince };

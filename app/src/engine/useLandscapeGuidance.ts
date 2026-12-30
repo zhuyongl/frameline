@@ -42,6 +42,7 @@ export function useLandscapeGuidance({
   guidesEnabled,
   appActive,
   currentZoom,
+  tooDark,
 }: {
   mode: CaptureMode;
   lockedSubject: LockedSubjectPoint | null;
@@ -49,6 +50,7 @@ export function useLandscapeGuidance({
   guidesEnabled: boolean;
   appActive: boolean;
   currentZoom: number;
+  tooDark: boolean;
 }): LandscapeGuidanceView & { shotAdvice: string | null } {
   const enabled = mode === 'landscape' && shouldRunMotionSensors({ guidesEnabled, appActive });
   const horizon = useHorizon(enabled);
@@ -71,6 +73,7 @@ export function useLandscapeGuidance({
       scene: routeLandscapeScene(mode, lockedSubject),
       template,
       subject: subjectSignalFromLock(mode, lockedSubject),
+      tooDark,
     });
     fsmRef.current = output.state;
     if (output.haptic) {
@@ -85,6 +88,7 @@ export function useLandscapeGuidance({
     lockedSubject,
     mode,
     template,
+    tooDark,
   ]);
 
   useEffect(() => {
@@ -101,6 +105,7 @@ export function useLandscapeGuidance({
         scene: routeLandscapeScene(mode, lockedSubject),
         template,
         subject: subjectSignalFromLock(mode, lockedSubject),
+        tooDark,
       });
       fsmRef.current = output.state;
       if (output.haptic) {
@@ -117,6 +122,7 @@ export function useLandscapeGuidance({
     lockedSubject,
     mode,
     template,
+    tooDark,
   ]);
 
   const scene = routeLandscapeScene(mode, lockedSubject);

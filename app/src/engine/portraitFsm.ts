@@ -1,4 +1,5 @@
 import type { GuidanceSnapshot, GuidanceState, PoseKeypoint, TemplateSpec } from '../types';
+import { DARK_HINT } from '../vision/frameStats';
 import {
   evaluatePortraitStep1,
   evaluatePortraitStep2,
@@ -33,6 +34,9 @@ export interface PortraitFsmInput {
   keypoints: PoseKeypoint[] | null;
   template: TemplateSpec | null;
   currentZoom: number;
+  pitchDeg?: number;
+  tooDark?: boolean;
+  headIntrusion?: boolean;
 }
 
 export interface PortraitFsmOutput {
@@ -72,6 +76,9 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     person: input.person,
     template: input.template,
     currentZoom: input.currentZoom,
+    pitchDeg: input.pitchDeg,
+    tooDark: input.tooDark,
+    headIntrusion: input.headIntrusion,
   });
   const step2 = evaluatePortraitStep2(input.keypoints, input.template);
 
@@ -80,6 +87,10 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
       ? { phase: 'step1' as const, pendingSince: step1.aligned ? input.now : null, alignedAt: null }
       : state;
   let haptic = false;
+
+  if (input.tooDark && next.phase !== 'step1') {
+    next = { phase: 'step1', pendingSince: null, alignedAt: null };
+  }
 
   if (next.phase === 'step1') {
     if (step1.aligned) {
@@ -220,7 +231,11 @@ function idleOutput(input: PortraitFsmInput): PortraitFsmOutput {
       step: {
         id: 'seek',
         state: 'IDLE',
-        message: input.person ? '正在匹配参考姿势' : '请让对方站进取景框',
+        message: input.tooDark
+          ? DARK_HINT
+          : input.person
+            ? '正在匹配参考姿势'
+            : '请让对方站进取景框',
         direction: null,
         satisfied: false,
       },
