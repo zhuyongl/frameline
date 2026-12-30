@@ -141,6 +141,7 @@ export function usePortraitGuidance({
     cameraReady,
     wantSceneEmbedding: enabled && recommendMode === 'auto',
     sceneIntervalMs: lock.lockedTemplateId ? SCENE_SAMPLE_MS : SCENE_SEEK_SAMPLE_MS,
+    lockedSubject,
   });
 
   const showSceneToast = (message: string) => {

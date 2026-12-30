@@ -9,6 +9,7 @@ export interface NativePrepareResult {
 export interface NativePoseResult {
   ok: boolean;
   keypoints: Array<{ x: number; y: number; z: number; visibility: number }>;
+  poses?: Array<Array<{ x: number; y: number; z: number; visibility: number }>>;
   message: string;
 }
 

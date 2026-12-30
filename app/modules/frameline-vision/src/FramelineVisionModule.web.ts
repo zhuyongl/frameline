@@ -10,7 +10,7 @@ class FramelineVisionModule extends NativeModule<{}> {
   }
 
   async detectPose(_imagePath: string) {
-    return { ok: false, keypoints: [], message: '姿势识别暂不可用' };
+    return { ok: false, keypoints: [], poses: [], message: '姿势识别暂不可用' };
   }
 
   async encodeScene(_imagePath: string) {
