@@ -1,6 +1,9 @@
 import { isHorizonLevel } from '../camera/horizon';
 import type { GuidanceDirection, GuidanceStep, PoseKeypoint, TemplateSpec } from '../types';
 import { CORE_JOINT_ANGLES, POSE, VISIBILITY_MIN } from '../vision/poseLandmarks';
+import { DARK_HINT } from '../vision/frameStats';
+import { portraitPitchAdvice } from './portraitPitch';
+import { detectPortraitWarnings, portraitZoomAdvice } from './portraitWarnings';
 
 export const HORIZON_ENTER_DEG = 1.2;
 export const HORIZON_EXIT_DEG = 2.6;
@@ -30,6 +33,9 @@ export interface PortraitStep1Input {
   person: PersonObservation | null;
   template: TemplateSpec;
   currentZoom: number;
+  pitchDeg?: number;
+  tooDark?: boolean;
+  headIntrusion?: boolean;
 }
 
 export interface PortraitStep1Result {
@@ -109,6 +115,9 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
   if (input.shaking) {
     return result(false, 1, input.person, step('shake', '请拿稳手机', null, false, 'STEP1_FRAMING'));
   }
+  if (input.tooDark && !input.person) {
+    return result(false, 1, input.person, step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'));
+  }
   if (!input.horizonReliable) {
     return result(false, 1, input.person, step('flat', '把手机立起来对准对方', null, false, 'STEP1_FRAMING'));
   }
@@ -119,6 +128,20 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
   }
   if (!input.person) {
     return result(false, 1, null, step('no-person', '请让对方站进取景框', null, false, 'STEP1_FRAMING'));
+  }
+
+  if (input.tooDark) {
+    return result(false, 0.3, input.person, step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'));
+  }
+
+  const warning = detectPortraitWarnings(
+    input.person.keypoints,
+    input.person.headroom,
+    input.template.poseSpec?.keypoints ?? null,
+    Boolean(input.headIntrusion),
+  );
+  if (warning) {
+    return result(false, 0.2, input.person, step(warning.id, warning.message, null, false, 'STEP1_FRAMING'));
   }
 
   const target = targetObservation(input.template);
@@ -132,6 +155,31 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
     heightError / HEIGHT_EXIT,
     headroomError / HEADROOM_EXIT,
   );
+
+  const pitchHint = portraitPitchAdvice(
+    input.template.framing,
+    input.pitchDeg,
+    input.horizonReliable,
+  );
+  if (pitchHint) {
+    return result(
+      false,
+      Math.max(error, STEP1_EXIT_ERROR),
+      input.person,
+      step(pitchHint.id, pitchHint.message, pitchHint.id.includes('down') ? 'down' : 'up', false, 'STEP1_FRAMING'),
+    );
+  }
+
+  if (heightError <= HEIGHT_ENTER) {
+    const zoomHint = portraitZoomAdvice(
+      input.template.framing,
+      input.template.framingSpec.recommendedZoom,
+      input.currentZoom,
+    );
+    if (zoomHint) {
+      return result(false, Math.max(error, 0.08), input.person, step('zoom', zoomHint, 'forward', false, 'STEP1_FRAMING'));
+    }
+  }
 
   if (heightError > HEIGHT_ENTER) {
     if (input.person.heightRatio < target.heightRatio) {

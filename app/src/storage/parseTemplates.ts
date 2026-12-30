@@ -138,5 +138,5 @@ export function parseTemplateBundle(raw: unknown): TemplateSpec[] {
   if (!Array.isArray(raw)) {
     throw new TemplateLoadError('模板包必须是数组');
   }
-  return raw.map((item) => parseTemplateSpec(item)).filter((item) => !item.isHidden);
+  return raw.map((item) => parseTemplateSpec(item));
 }

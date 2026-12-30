@@ -19,6 +19,7 @@ export interface HorizonState extends HorizonReading {
 
 const IDLE_HORIZON: HorizonState = {
   rollDeg: 0,
+  pitchDeg: 0,
   hold: 'portrait',
   reliable: false,
   shaking: false,

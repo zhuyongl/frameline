@@ -3,6 +3,7 @@ import type { TemplateSpec } from '../types';
 import { parseTemplateBundle } from './parseTemplates';
 import { sceneIdFromTags, type PortraitSceneId } from './scenes';
 import { TEMPLATE_THUMBS } from './thumbs';
+import { USER_TEMPLATE_THUMBS } from './userThumbs';
 
 let cached: TemplateSpec[] | null = null;
 
@@ -36,5 +37,12 @@ export function groupedBuiltinTemplates(): Record<PortraitSceneId, TemplateSpec[
 }
 
 export function thumbSourceFor(template: TemplateSpec) {
-  return TEMPLATE_THUMBS[template.id] ?? null;
+  const bundled = TEMPLATE_THUMBS[template.id] ?? USER_TEMPLATE_THUMBS[template.id];
+  if (bundled) {
+    return bundled;
+  }
+  if (template.thumbUri.startsWith('file://') || template.thumbUri.startsWith('content://')) {
+    return { uri: template.thumbUri };
+  }
+  return null;
 }

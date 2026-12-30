@@ -6,6 +6,7 @@ import type { LockedSubjectPoint } from '../camera/types';
 import { useHorizon } from '../camera/useHorizon';
 import { shouldRunMotionSensors } from '../vision/sampling';
 import { routeLandscapeScene, subjectSignalFromLock } from '../vision/subjectRoute';
+import { landscapeShotAdvice } from './landscapeAdvice';
 import type { LandscapeTemplateId } from './landscape';
 import {
   INITIAL_LANDSCAPE_FSM,
@@ -40,13 +41,17 @@ export function useLandscapeGuidance({
   template,
   guidesEnabled,
   appActive,
+  currentZoom,
+  tooDark,
 }: {
   mode: CaptureMode;
   lockedSubject: LockedSubjectPoint | null;
   template: LandscapeTemplateId;
   guidesEnabled: boolean;
   appActive: boolean;
-}): LandscapeGuidanceView {
+  currentZoom: number;
+  tooDark: boolean;
+}): LandscapeGuidanceView & { shotAdvice: string | null } {
   const enabled = mode === 'landscape' && shouldRunMotionSensors({ guidesEnabled, appActive });
   const horizon = useHorizon(enabled);
   const fsmRef = useRef<LandscapeFsmState>(INITIAL_LANDSCAPE_FSM);
@@ -68,6 +73,7 @@ export function useLandscapeGuidance({
       scene: routeLandscapeScene(mode, lockedSubject),
       template,
       subject: subjectSignalFromLock(mode, lockedSubject),
+      tooDark,
     });
     fsmRef.current = output.state;
     if (output.haptic) {
@@ -82,6 +88,7 @@ export function useLandscapeGuidance({
     lockedSubject,
     mode,
     template,
+    tooDark,
   ]);
 
   useEffect(() => {
@@ -98,6 +105,7 @@ export function useLandscapeGuidance({
         scene: routeLandscapeScene(mode, lockedSubject),
         template,
         subject: subjectSignalFromLock(mode, lockedSubject),
+        tooDark,
       });
       fsmRef.current = output.state;
       if (output.haptic) {
@@ -114,7 +122,12 @@ export function useLandscapeGuidance({
     lockedSubject,
     mode,
     template,
+    tooDark,
   ]);
 
-  return view;
+  const scene = routeLandscapeScene(mode, lockedSubject);
+  const shotAdvice =
+    enabled && view.evalResult?.aligned ? landscapeShotAdvice(scene, currentZoom)?.message ?? null : null;
+
+  return { ...view, shotAdvice };
 }

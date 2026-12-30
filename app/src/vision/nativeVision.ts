@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 
 import type { PoseKeypoint } from '../types';
 import { POSE_KEYPOINT_COUNT } from '../types';
+import { parsePoseList } from './poseSelect';
 
 export interface VisionPrepareResult {
   poseReady: boolean;
@@ -12,6 +13,7 @@ export interface VisionPrepareResult {
 export interface VisionPoseResult {
   ok: boolean;
   keypoints: PoseKeypoint[] | null;
+  poses: PoseKeypoint[][];
   message: string;
 }
 
@@ -26,6 +28,7 @@ interface NativeVisionModule {
   detectPose(imagePath: string): Promise<{
     ok: boolean;
     keypoints: Array<{ x: number; y: number; z: number; visibility: number }>;
+    poses?: Array<Array<{ x: number; y: number; z: number; visibility: number }>>;
     message: string;
   }>;
   encodeScene(imagePath: string): Promise<{ ok: boolean; embedding: number[]; message: string }>;
@@ -77,28 +80,26 @@ export async function prepareNativeVision(): Promise<VisionPrepareResult> {
 
 export async function detectPoseFromImage(imagePath: string): Promise<VisionPoseResult> {
   if (!nativeModule) {
-    return { ok: false, keypoints: null, message: '姿势识别暂不可用' };
+    return { ok: false, keypoints: null, poses: [], message: '姿势识别暂不可用' };
   }
   try {
     const result = await nativeModule.detectPose(imagePath);
     if (!result.ok) {
-      return { ok: false, keypoints: null, message: result.message || '姿势识别暂时失败' };
+      return { ok: false, keypoints: null, poses: [], message: result.message || '姿势识别暂时失败' };
     }
-    if (!result.keypoints || result.keypoints.length < POSE_KEYPOINT_COUNT) {
-      return { ok: true, keypoints: null, message: result.message || '请让对方站进取景框' };
+    const poses = parsePoseList(result.poses, result.keypoints);
+    const keypoints = poses[0] ?? null;
+    if (!keypoints || keypoints.length < POSE_KEYPOINT_COUNT) {
+      return { ok: true, keypoints: null, poses: [], message: result.message || '请让对方站进取景框' };
     }
     return {
       ok: true,
-      keypoints: result.keypoints.slice(0, POSE_KEYPOINT_COUNT).map((point) => ({
-        x: point.x,
-        y: point.y,
-        z: point.z,
-        visibility: point.visibility,
-      })),
+      keypoints,
+      poses,
       message: '',
     };
   } catch {
-    return { ok: false, keypoints: null, message: '姿势识别暂时失败，请再试一次' };
+    return { ok: false, keypoints: null, poses: [], message: '姿势识别暂时失败，请再试一次' };
   }
 }
 

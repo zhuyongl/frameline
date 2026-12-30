@@ -123,25 +123,22 @@ public class FramelineVisionModule: Module {
       return poseFailure("姿势识别暂时失败，请再试一次")
     }
 
-    guard let observation = request.results?.first else {
-      return [
-        "ok": true,
-        "keypoints": [],
-        "message": "请让对方站进取景框",
-      ]
+    let poses = (request.results ?? []).compactMap { observation -> [[String: Double]]? in
+      let mapped = mapVisionPoseToMediaPipe(observation)
+      return mapped.count >= 33 ? mapped : nil
     }
-
-    let keypoints = mapVisionPoseToMediaPipe(observation)
-    if keypoints.count < 33 {
+    guard let keypoints = poses.first else {
       return [
         "ok": true,
         "keypoints": [],
+        "poses": [],
         "message": "请让对方站进取景框",
       ]
     }
     return [
       "ok": true,
       "keypoints": keypoints,
+      "poses": poses,
       "message": "",
     ]
   }
@@ -260,6 +257,7 @@ private func poseFailure(_ message: String) -> [String: Any] {
   return [
     "ok": false,
     "keypoints": [],
+    "poses": [],
     "message": message,
   ]
 }

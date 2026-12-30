@@ -66,6 +66,14 @@ python build_templates.py --input D:\photos\refs --output D:\frameline-user-pack
 python -m pytest tests
 ```
 
+生成后可同步进 App：
+
+```bat
+python sync_user_pack.py --input D:\frameline-user-pack
+```
+
+也可以把整个模板包放到手机文档目录 `frameline-user-pack/`，下次打开定格线时加载。这不是 App 内相册导入。
+
 生成后查看：
 
 - `D:\frameline-user-pack\templates.json`

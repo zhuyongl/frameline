@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Image,
   Modal,
@@ -9,12 +9,26 @@ import {
   View,
 } from 'react-native';
 
-import { groupedBuiltinTemplates, thumbSourceFor } from '../storage/builtinTemplates';
-import { PORTRAIT_SCENES } from '../storage/scenes';
-import type { TemplateSpec } from '../types';
+import { thumbSourceFor } from '../storage/builtinTemplates';
+import { PORTRAIT_SCENES, sceneIdFromTags } from '../storage/scenes';
+import {
+  DEFAULT_TEMPLATE_FILTER,
+  filterTemplates,
+  type TemplateFilter,
+} from '../storage/templateLibrary';
+import type { FramingKind, TemplateSpec } from '../types';
+
+const FRAMING_FILTERS: Array<{ id: FramingKind | 'all'; label: string }> = [
+  { id: 'all', label: '全部景别' },
+  { id: 'env', label: '环境' },
+  { id: 'full', label: '全身' },
+  { id: 'half', label: '半身' },
+  { id: 'closeup', label: '特写' },
+];
 
 export function PortraitHud({
   template,
+  templates,
   collapsed,
   inspecting,
   pickerOpen,
@@ -28,8 +42,11 @@ export function PortraitHud({
   onCycle,
   onSelect,
   onReRecommend,
+  onPin,
+  onHide,
 }: {
   template: TemplateSpec | null;
+  templates: TemplateSpec[];
   collapsed: boolean;
   inspecting: boolean;
   pickerOpen: boolean;
@@ -43,9 +60,28 @@ export function PortraitHud({
   onCycle: () => void;
   onSelect: (id: string) => void;
   onReRecommend: () => void;
+  onPin: (id: string) => void;
+  onHide: (id: string) => void;
 }) {
   const thumb = template ? thumbSourceFor(template) : null;
-  const groups = groupedBuiltinTemplates();
+  const [filter, setFilter] = useState<TemplateFilter>(DEFAULT_TEMPLATE_FILTER);
+  const visible = useMemo(
+    () =>
+      filterTemplates(
+        templates.filter((item) => item.mode === 'portrait' && item.poseSpec),
+        filter,
+      ),
+    [filter, templates],
+  );
+  const grouped = useMemo(() => {
+    const groups = PORTRAIT_SCENES.map((scene) => ({
+      ...scene,
+      items: visible.filter((item) => sceneIdFromTags(item.tags, item.id) === scene.id),
+    })).filter((scene) => scene.items.length > 0);
+    const known = new Set(PORTRAIT_SCENES.map((scene) => scene.id));
+    const other = visible.filter((item) => !known.has(sceneIdFromTags(item.tags, item.id)));
+    return other.length > 0 ? [...groups, { id: 'other', label: '其他', items: other }] : groups;
+  }, [visible]);
 
   return (
     <>
@@ -104,30 +140,132 @@ export function PortraitHud({
                 </Text>
               </Pressable>
             </View>
-            <ScrollView>
-              {PORTRAIT_SCENES.map((scene) => (
-                <View key={scene.id} style={styles.sceneBlock}>
-                  <Text style={styles.sceneTitle}>{scene.label}</Text>
-                  <View style={styles.thumbGrid}>
-                    {groups[scene.id].map((item) => {
-                      const source = thumbSourceFor(item);
-                      const selected = template?.id === item.id;
-                      return (
-                        <Pressable
-                          key={item.id}
-                          onPress={() => {
-                            onSelect(item.id);
-                            onClosePicker();
-                          }}
-                          style={[styles.pickItem, selected && styles.pickItemSelected]}
-                        >
-                          {source ? <Image source={source} style={styles.pickThumb} /> : null}
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+              {(
+                [
+                  { id: 'all', label: '全部来源' },
+                  { id: 'builtin', label: '内置' },
+                  { id: 'user', label: '个人' },
+                ] as const
+              ).map((item) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => setFilter((current) => ({ ...current, source: item.id }))}
+                  style={[styles.filterChip, filter.source === item.id && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      filter.source === item.id && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
               ))}
+              <Pressable
+                onPress={() => setFilter((current) => ({ ...current, scene: 'all' }))}
+                style={[styles.filterChip, filter.scene === 'all' && styles.filterChipSelected]}
+              >
+                <Text
+                  style={[styles.filterChipText, filter.scene === 'all' && styles.filterChipTextSelected]}
+                >
+                  全部场景
+                </Text>
+              </Pressable>
+              {PORTRAIT_SCENES.map((scene) => (
+                <Pressable
+                  key={scene.id}
+                  onPress={() => setFilter((current) => ({ ...current, scene: scene.id }))}
+                  style={[styles.filterChip, filter.scene === scene.id && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      filter.scene === scene.id && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    {scene.label}
+                  </Text>
+                </Pressable>
+              ))}
+              {FRAMING_FILTERS.map((item) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => setFilter((current) => ({ ...current, framing: item.id }))}
+                  style={[styles.filterChip, filter.framing === item.id && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      filter.framing === item.id && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              ))}
+              <Pressable
+                onPress={() =>
+                  setFilter((current) => ({ ...current, includeHidden: !current.includeHidden }))
+                }
+                style={[styles.filterChip, filter.includeHidden && styles.filterChipSelected]}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    filter.includeHidden && styles.filterChipTextSelected,
+                  ]}
+                >
+                  {filter.includeHidden ? '隐藏已屏蔽' : '显示已屏蔽'}
+                </Text>
+              </Pressable>
+            </ScrollView>
+            <ScrollView>
+              {visible.length === 0 ? (
+                <Text style={styles.emptyText}>没有符合筛选的模板</Text>
+              ) : (
+                grouped.map((scene) => (
+                  <View key={scene.id} style={styles.sceneBlock}>
+                    <Text style={styles.sceneTitle}>{scene.label}</Text>
+                    <View style={styles.thumbGrid}>
+                      {scene.items.map((item) => {
+                        const source = thumbSourceFor(item);
+                        const selected = template?.id === item.id;
+                        return (
+                          <View key={item.id} style={styles.pickWrap}>
+                            <Pressable
+                              onPress={() => {
+                                onSelect(item.id);
+                                onClosePicker();
+                              }}
+                              style={[styles.pickItem, selected && styles.pickItemSelected]}
+                            >
+                              {source ? (
+                                <Image source={source} style={styles.pickThumb} />
+                              ) : (
+                                <View style={[styles.pickThumb, styles.thumbEmpty]} />
+                              )}
+                            </Pressable>
+                            <View style={styles.pickActions}>
+                              <Pressable onPress={() => onPin(item.id)}>
+                                <Text style={styles.pickActionText}>
+                                  {item.isPinned ? '已收藏' : '收藏'}
+                                </Text>
+                              </Pressable>
+                              <Pressable onPress={() => onHide(item.id)}>
+                                <Text style={styles.pickActionText}>
+                                  {item.isHidden ? '取消屏蔽' : '屏蔽'}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))
+              )}
             </ScrollView>
             <Pressable onPress={onClosePicker} style={styles.closePicker}>
               <Text style={styles.closePickerText}>关闭</Text>
@@ -261,6 +399,34 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  filterRow: {
+    marginBottom: 12,
+    maxHeight: 36,
+  },
+  filterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#1C1C1C',
+    marginRight: 8,
+  },
+  filterChipSelected: {
+    backgroundColor: '#F2C14E',
+  },
+  filterChipText: {
+    color: '#F5F5F5',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  filterChipTextSelected: {
+    color: '#111111',
+  },
+  emptyText: {
+    color: '#C8C8C8',
+    fontSize: 13,
+    textAlign: 'center',
+    marginVertical: 24,
+  },
   sceneBlock: {
     marginBottom: 14,
   },
@@ -274,6 +440,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  pickWrap: {
+    width: 72,
+  },
   pickItem: {
     borderRadius: 8,
     borderWidth: 1,
@@ -286,6 +455,14 @@ const styles = StyleSheet.create({
   pickThumb: {
     width: 64,
     height: 86,
+  },
+  pickActions: {
+    marginTop: 4,
+    gap: 2,
+  },
+  pickActionText: {
+    color: '#C8C8C8',
+    fontSize: 11,
   },
   closePicker: {
     alignSelf: 'center',

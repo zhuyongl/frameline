@@ -1,6 +1,7 @@
 import type { GuidanceDirection, GuidanceStep } from '../types';
 import type { LandscapeSceneKind, SubjectSignal } from '../vision/subjectRoute';
 import { isHorizonLevel } from '../camera/horizon';
+import { DARK_HINT } from '../vision/frameStats';
 
 export type LandscapeTemplateId = 'thirds' | 'symmetry' | 'golden' | 'leading';
 
@@ -81,6 +82,7 @@ export interface LandscapeEvalInput {
   scene: LandscapeSceneKind;
   template: LandscapeTemplateId;
   subject: SubjectSignal | null;
+  tooDark?: boolean;
 }
 
 export interface LandscapeEvalResult {
@@ -104,7 +106,7 @@ export function evaluateLandscape(input: LandscapeEvalInput): LandscapeEvalResul
 
   const horizonOk = input.horizonReliable && isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG);
   const compositionOk = input.scene === 'wide' || compositionError <= SUBJECT_ENTER_OFFSET;
-  const aligned = !input.shaking && horizonOk && compositionOk;
+  const aligned = !input.shaking && !input.tooDark && horizonOk && compositionOk;
 
   return {
     scene: input.scene,
@@ -124,6 +126,9 @@ function buildStep(
 ): GuidanceStep {
   if (input.shaking) {
     return step('shake', '请拿稳手机', null, false);
+  }
+  if (input.tooDark) {
+    return step('dark', DARK_HINT, null, false);
   }
   if (!input.horizonReliable) {
     return step('flat', '把手机立起来对准远处', null, false);
@@ -188,6 +193,9 @@ export function isEnterAligned(result: LandscapeEvalResult): boolean {
 export function isExitMisaligned(result: LandscapeEvalResult, shaking: boolean): boolean {
   if (shaking) {
     return false;
+  }
+  if (result.step.id === 'dark') {
+    return true;
   }
   if (result.horizonErrorDeg >= HORIZON_EXIT_DEG) {
     return true;

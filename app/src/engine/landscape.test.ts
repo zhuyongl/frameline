@@ -54,6 +54,21 @@ describe('landscape routing and evaluation', () => {
     assert.ok(Math.abs(golden.x - 1 / 3) > 0.02);
   });
 
+  it('keeps a dark-scene hint instead of treating the frame as aligned', () => {
+    const result = evaluateLandscape({
+      rollDeg: 0.2,
+      horizonReliable: true,
+      shaking: false,
+      scene: 'wide',
+      template: 'thirds',
+      subject: null,
+      tooDark: true,
+    });
+    assert.equal(result.aligned, false);
+    assert.equal(result.step.id, 'dark');
+    assert.match(result.step.message, /曝光|调亮|滑动/);
+  });
+
   it('asks to rotate left when the right side of the phone is down', () => {
     const result = evaluateLandscape({
       rollDeg: 4,

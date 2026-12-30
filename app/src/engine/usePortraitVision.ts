@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { CameraRef } from 'react-native-vision-camera';
 
+import type { LockedSubjectPoint } from '../camera/types';
 import type { PoseKeypoint } from '../types';
+import { selectPose, type PoseTrack } from '../vision/poseSelect';
+import { statsFromSnapshot } from '../vision/snapshotStats';
 import {
   cleanupSnapshot,
   detectPoseFromImage,
@@ -36,9 +39,12 @@ export interface PortraitVisionState {
   sceneReady: boolean;
   statusText: string | null;
   keypoints: PoseKeypoint[] | null;
+  poses: PoseKeypoint[][];
   sceneEmbedding: Float32Array | null;
   lastSampleAt: number;
   lastSceneAt: number;
+  tooDark: boolean;
+  headIntrusion: boolean;
   diagnostics: VisionDiagnostics;
 }
 
@@ -58,9 +64,12 @@ const IDLE_VISION: PortraitVisionState = {
   sceneReady: false,
   statusText: null,
   keypoints: null,
+  poses: [],
   sceneEmbedding: null,
   lastSampleAt: 0,
   lastSceneAt: 0,
+  tooDark: false,
+  headIntrusion: false,
   diagnostics: IDLE_DIAGNOSTICS,
 };
 
@@ -82,12 +91,14 @@ export function usePortraitVision({
   cameraReady,
   wantSceneEmbedding,
   sceneIntervalMs = DEFAULT_SCENE_INTERVAL_MS,
+  lockedSubject,
 }: {
   enabled: boolean;
   cameraRef: RefObject<CameraRef | null>;
   cameraReady: boolean;
   wantSceneEmbedding: boolean;
   sceneIntervalMs?: number;
+  lockedSubject?: LockedSubjectPoint | null;
 }): PortraitVisionState {
   const [state, setState] = useState<PortraitVisionState>(IDLE_VISION);
   const inFlightRef = useRef(false);
@@ -96,16 +107,24 @@ export function usePortraitVision({
   const sceneIntervalRef = useRef(sceneIntervalMs);
   const lastSceneEncodeAtRef = useRef(0);
   const samplingRef = useRef<SamplingState>(resetSamplingState());
+  const tooDarkRef = useRef(false);
   const generationRef = useRef(0);
   const enabledRef = useRef(enabled);
+  const tapRef = useRef<LockedSubjectPoint | null>(lockedSubject ?? null);
+  const tapKeyRef = useRef<string | null>(null);
+  const trackRef = useRef<PoseTrack | null>(null);
   wantSceneRef.current = wantSceneEmbedding;
   sceneIntervalRef.current = sceneIntervalMs;
   enabledRef.current = enabled;
+  tapRef.current = lockedSubject ?? null;
 
   useEffect(() => {
     generationRef.current += 1;
     const generation = generationRef.current;
     samplingRef.current = resetSamplingState();
+    tooDarkRef.current = false;
+    tapKeyRef.current = null;
+    trackRef.current = null;
     embeddingRef.current = null;
     lastSceneEncodeAtRef.current = 0;
 
@@ -194,6 +213,10 @@ export function usePortraitVision({
       let snapshotPath: string | null = null;
       try {
         const snapshot = await camera.takeSnapshot();
+        const earlyStats = statsFromSnapshot(snapshot, null, tooDarkRef.current);
+        if (earlyStats) {
+          tooDarkRef.current = earlyStats.tooDark;
+        }
         snapshotPath = await snapshot.saveToTemporaryFileAsync('jpg', 62);
         if (cancelled || generation !== generationRef.current || !enabledRef.current) {
           samplingRef.current = noteSkippedFrame(samplingRef.current);
@@ -203,6 +226,23 @@ export function usePortraitVision({
         const poseStarted = Date.now();
         const pose = await detectPoseFromImage(snapshotPath);
         const poseLatencyMs = Date.now() - poseStarted;
+        const tap = tapRef.current?.mode === 'portrait' ? tapRef.current : null;
+        const tapKey = tap ? `${tap.x.toFixed(3)},${tap.y.toFixed(3)}` : null;
+        const tapChanged = tapKey !== tapKeyRef.current;
+        tapKeyRef.current = tapKey;
+        const selected = selectPose({
+          poses: pose.poses,
+          tap: tap ? { x: tap.x, y: tap.y } : null,
+          previous: trackRef.current,
+          tapChanged,
+        });
+        trackRef.current = selected.track;
+        const selectedKeypoints = selected.keypoints;
+        const frameStats =
+          statsFromSnapshot(snapshot, selectedKeypoints, tooDarkRef.current) ?? earlyStats;
+        if (frameStats) {
+          tooDarkRef.current = frameStats.tooDark;
+        }
 
         let embedding = embeddingRef.current;
         let lastSceneAt = lastSceneEncodeAtRef.current;
@@ -232,12 +272,15 @@ export function usePortraitVision({
 
         setState((current) => ({
           ...current,
-          keypoints: pose.keypoints,
+          keypoints: selectedKeypoints,
+          poses: pose.poses,
           sceneEmbedding: embedding,
           lastSceneAt,
+          tooDark: frameStats?.tooDark ?? current.tooDark,
+          headIntrusion: frameStats?.headIntrusion ?? false,
           statusText:
             current.poseReady || current.sceneReady
-              ? pose.keypoints
+              ? selectedKeypoints
                 ? current.statusText && current.statusText.includes('手动')
                   ? current.statusText
                   : null

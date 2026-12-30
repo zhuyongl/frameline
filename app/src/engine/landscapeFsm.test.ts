@@ -68,4 +68,19 @@ describe('landscape guidance state machine', () => {
     assert.equal(output.state.phase, 'guiding');
     assert.equal(output.guidesVisible, true);
   });
+
+  it('brings horizon and composition guides back as soon as the scene is too dark', () => {
+    let output = stepLandscapeFsm(INITIAL_LANDSCAPE_FSM, { ...alignedWide, now: 0 });
+    output = stepLandscapeFsm(output.state, { ...alignedWide, now: ALIGN_HOLD_MS });
+    output = stepLandscapeFsm(output.state, {
+      ...alignedWide,
+      now: ALIGN_HOLD_MS + ALIGN_FLASH_MS,
+    });
+    assert.equal(output.state.phase, 'clean');
+
+    output = stepLandscapeFsm(output.state, { ...alignedWide, tooDark: true, now: 3000 });
+    assert.equal(output.state.phase, 'guiding');
+    assert.equal(output.guidesVisible, true);
+    assert.equal(output.snapshot.step?.id, 'dark');
+  });
 });

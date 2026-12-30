@@ -114,30 +114,38 @@ class FramelineVisionModule : Module() {
       bitmap = decodeUprightBitmap(imagePath) ?: return poseFailure("这一帧看不清，请再对准一些")
       mpImage = BitmapImageBuilder(bitmap).build()
       val result = poseLandmarker!!.detect(mpImage)
-      val pose = result.landmarks().firstOrNull()
-      if (pose == null || pose.size < 33) {
+      val poses = result.landmarks().mapNotNull { pose ->
+        if (pose.size < 33) {
+          null
+        } else {
+          pose.take(33).map { landmark ->
+            val visibility = try {
+              landmark.visibility().orElse(1.0f).toDouble()
+            } catch (_: Throwable) {
+              1.0
+            }
+            mapOf(
+              "x" to landmark.x().toDouble(),
+              "y" to landmark.y().toDouble(),
+              "z" to landmark.z().toDouble(),
+              "visibility" to visibility,
+            )
+          }
+        }
+      }
+      val keypoints = poses.firstOrNull()
+      if (keypoints == null) {
         mapOf(
           "ok" to true,
           "keypoints" to emptyList<Map<String, Double>>(),
+          "poses" to emptyList<List<Map<String, Double>>>(),
           "message" to "请让对方站进取景框",
         )
       } else {
-        val keypoints = pose.take(33).map { landmark ->
-          val visibility = try {
-            landmark.visibility().orElse(1.0f).toDouble()
-          } catch (_: Throwable) {
-            1.0
-          }
-          mapOf(
-            "x" to landmark.x().toDouble(),
-            "y" to landmark.y().toDouble(),
-            "z" to landmark.z().toDouble(),
-            "visibility" to visibility,
-          )
-        }
         mapOf(
           "ok" to true,
           "keypoints" to keypoints,
+          "poses" to poses,
           "message" to "",
         )
       }
@@ -232,7 +240,7 @@ class FramelineVisionModule : Module() {
       val options = PoseLandmarker.PoseLandmarkerOptions.builder()
         .setBaseOptions(baseOptions)
         .setRunningMode(RunningMode.IMAGE)
-        .setNumPoses(1)
+        .setNumPoses(4)
         .setMinPoseDetectionConfidence(0.35f)
         .setMinPosePresenceConfidence(0.35f)
         .setMinTrackingConfidence(0.35f)
@@ -295,6 +303,7 @@ private fun poseFailure(message: String): Map<String, Any?> {
   return mapOf(
     "ok" to false,
     "keypoints" to emptyList<Map<String, Double>>(),
+    "poses" to emptyList<List<Map<String, Double>>>(),
     "message" to message,
   )
 }
