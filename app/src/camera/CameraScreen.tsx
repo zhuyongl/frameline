@@ -1203,7 +1203,7 @@ export function CameraScreen() {
           <LandscapeOverlay
             width={previewSize.width}
             height={previewSize.height}
-            rollDeg={landscapeGuidance.rollDeg}
+            level={landscapeGuidance.level}
             evalResult={landscapeGuidance.evalResult}
             visible={landscapeGuidance.guidesVisible && overlaysVisible}
             alignedVisual={landscapeGuidance.alignedVisual}
@@ -1222,10 +1222,10 @@ export function CameraScreen() {
           <PortraitOverlay
             width={previewSize.width}
             height={previewSize.height}
-            rollDeg={portraitGuidance.rollDeg}
+            level={portraitGuidance.level}
             template={portraitGuidance.template}
-            step1={portraitGuidance.step1}
             step2={portraitGuidance.step2}
+            suppressPose={horizon.shaking || (intent === 'smart' && smartRoute.ambiguousMultiPerson)}
             visible={portraitGuidance.guidesVisible && overlaysVisible}
             alignedVisual={portraitGuidance.alignedVisual}
             fading={portraitGuidance.fading}

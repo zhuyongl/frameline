@@ -3,8 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MODEL_FILES = [
-  'pose_landmarker_full.task',
-  'mobileclip_s0_vision.onnx',
+  ...require('../scripts/android-models.json').map(({ name }) => name),
   'composition_head.onnx',
   'pose_tower.onnx',
   'scene_proj.onnx',
@@ -19,6 +18,9 @@ function copyIfPresent(srcDir, destDir) {
     const from = path.join(srcDir, name);
     if (fs.existsSync(from)) {
       fs.copyFileSync(from, path.join(destDir, name));
+    } else {
+      // 增量 prebuild 时同步移除已从源目录撤下的实验模型。
+      fs.rmSync(path.join(destDir, name), { force: true });
     }
   }
 }

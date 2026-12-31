@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | 基础相机与权限 | 已实现预览、焦段、四画幅、曝光、3s/10s 倒计时与 [PermissionGate](../app/src/overlay/PermissionGate.tsx) 前置说明 | 真机确认全新安装和拒权/设置恢复路径 | Phase 0～1 |
 | 连续拍摄与保存队列 | 已实现 [captureQueueCore.ts](../app/src/camera/captureQueueCore.ts) / [captureQueue.ts](../app/src/camera/captureQueue.ts) 与 M06 [RecentShotsModal](../app/src/overlay/RecentShotsModal.tsx)，先落盘再解耦释放快门锁 | 真机验证磁盘满、中断重启对账与并发写盘 | Phase 1 |
-| 人像引导与帮拍体验 | 已实现低透明常驻轮廓、Skia 双描边、口令化文案、水平镜像翻转（⇄ 翻转）与「跳过姿势」 | 真机确认强光可见度与帮拍体验 | Phase 0～1 |
+| 人像引导与帮拍体验 | 已接入方案 A 轻轮廓、单关节提示、镜像翻转和跳过姿势。双模式共用三段式水平仪 | 按 [1.8 真机清单](../app/README.md#guide-checks)确认可见度、方向、回正与构图切换 | Phase 1 P0 |
 | 三模式与精简布局 | 已上线 `智能 / 人像 / 风景` 三模式、顶栏 4 键、底部 3 行控制区、M07 [SettingsModal](../app/src/overlay/SettingsModal.tsx) 与长按无歧义手势 | 真机确认单手可达性与智能分流体感 | Phase 1 |
 | 参考复刻与导入 | 已上线 [GhostOverlay](../app/src/overlay/GhostOverlay.tsx)（28% 默认透明度、15%~60% 预设、按住对比、拖动缩放、异画幅建议、本地副本清理与 M04 删除确认） | Phase 1 验证缺场景模型时手动入库，Phase 2 补齐模板景别与向量补算 | Phase 1～2 |
 | 实时性能与内存帧 | 已接入 [useUnifiedVision](../app/src/engine/useUnifiedVision.ts) 串行调度和 iOS 帧输出，已移除三入口竞争 | 真机压测 3～5 Hz 吞吐、按需试测 Android 内存帧（P1）与 `lite`/`full` 姿态对照 | Phase 1 |
@@ -101,7 +101,9 @@
 - [x] **无歧义手势**：[previewGesture.ts](../app/src/camera/previewGesture.ts) 与 [CameraScreen.tsx](../app/src/camera/CameraScreen.tsx) 已固定为长按预览锁定 AE/AF，长按顶栏 👁 仅临时纯净预览、松手恢复。
 - [x] **参考叠影**：[processPhoto.ts](../app/src/import/processPhoto.ts) / [persistImported.ts](../app/src/import/persistImported.ts) 已生成去定位的 ≤1280px 本地 JPEG 副本并支持删除清理；[GhostOverlay.tsx](../app/src/overlay/GhostOverlay.tsx) 已实现 28% 默认叠影、15%～60% 快速档位、按住对比、拖动缩放微调、轮廓/叠影切换与异画幅 1-tap 切换建议。
 - [x] **一键水平镜像翻转（⇄ 翻转）**：[mirror.ts](../app/src/engine/mirror.ts) 已同步翻转 `framingSpec.cx` 与 33 点左右对称关键点，`PortraitOverlay` 同步水平镜像 SVG 轮廓，支持人像与参考图叠影。
-- [x] **人像低透明常驻轮廓 + 口令化文案 + Skia 双层描边**：[PortraitOverlay.tsx](../app/src/overlay/PortraitOverlay.tsx) 与 [LandscapeOverlay.tsx](../app/src/overlay/LandscapeOverlay.tsx) 已添加暗色外描边；人像 Step 1 常驻低透明（~28%）柔和轮廓并提供 Step 2「跳过姿势」按钮与口令化引导。
+- [x] **1.2A · 方案 A 单关节引导（P0）**　[人像取景层](../app/src/overlay/PortraitOverlay.tsx)用圆角短线替换站位整框和重复头顶线，轮廓构图时 24%、调姿时 46%。一次显示一处白点、黄圈与弧形箭头，保留跳过姿势和达标淡出。
+- [x] **1.2B · 三段式水平仪（P0）**　[共享水平仪](../app/src/overlay/GuidePrimitives.tsx)替换人像和风景的贯穿虚线。锁定后人像淡出，风景构图保留弱提示。风景网格改用细实线。
+- [x] **1.2C · 自动化回归（P0）**　[姿势测试](../app/src/engine/portrait.test.ts)覆盖单焦点切换、近似误差、关节遮挡和角度口令。[绘制与水平测试](../app/src/overlay/guides.test.ts)覆盖回正、滞回、短箭头、边界和横竖画幅。
 - [x] **3s / 10s 倒计时**：[countdown.ts](../app/src/camera/countdown.ts) 与 [CameraScreen.tsx](../app/src/camera/CameraScreen.tsx) 已接入：拍后保留档位、冷启动归零、读秒暂停震动与引导变化，并在手动取消、切后台、切模式、开弹窗或系统返回时安全终止（绝不误拍）。
 
 #### 1.3 三模式分流与统一帧调度
@@ -126,9 +128,16 @@
 
 #### 1.7 安装与离线冒烟（P0）
 
+- [x] Android [本地打包和云端工作流](../app/README.md#android-apk)共用一套脚本，Release 内置姿态与场景基础模型，校验通过后交付 APK 和 SHA-256。
+- [ ] 在 GitHub Actions 首次运行 [Build Android APK](../.github/workflows/android-apk.yml) 的 Release 配置，下载并校验产物。按同一提交对比本地包和云端包的应用标识、ABI、模型哈希与离线 JS，记录各自的包摘要。
+- [ ] 在 ARM64 Android 真机关闭 Metro、断网冷启动，确认有有效姿态帧、场景检索结果，检查相机预览、参考导入、快门与相册保存。
+
 - [ ] 按[自签手册](../app/README.md#ios-ipa)解压并校验 IPA，用 Windows Sideloadly 安装到主力 iPhone。关闭 Metro、断网冷启动，检查权限、预览、快门、Skia、Apple Vision、手选参考和相册成片。记录续签覆盖安装后私人参考是否保留。
 
 #### 1.8 双端验收（P0）
+
+- [ ] **1.8A · Android 取景辅助复验**　按[真机验证步骤](../app/README.md#guide-checks)测试明暗场景、四种画幅、左右倾斜和稳定回正。重点排查文字与黄圈指向不同部位、多人跳点、镜像反向、重复震动与辅助线写入成片。
+- [ ] **1.8B · iOS 同步复验**　使用包含本次改动的 IPA，重复同组场景，核对 Apple Vision 关节可测性、旋转方向与提示遮挡。Android 验收不替代 iOS 验收。
 
 - [ ] 执行本阶段开头的保存、交互和性能检查。双端记录设备、系统、画幅、有效采样频率、P95 耗时、跳帧、内存与温升。3～5 Hz 是实测目标。普通相机能打开、但实时识别无有效帧，仍判未通过。
 - [ ] Android 同机对比 `pose_landmarker_lite.task` 和 full 的远景、遮挡、关键点偏差、时延与发热。达标才切换，未达标保留 full。

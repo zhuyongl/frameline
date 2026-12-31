@@ -6,6 +6,7 @@ import {
   isStep1ExitMisaligned,
   isStep2ExitMisaligned,
   type PersonObservation,
+  type PoseArrow,
   type PortraitStep1Result,
   type PortraitStep2Result,
 } from './portrait';
@@ -22,6 +23,7 @@ export type PortraitGuidePhase =
 
 export interface PortraitFsmState {
   phase: PortraitGuidePhase;
+  focus?: PoseArrow;
   pendingSince: number | null;
   alignedAt: number | null;
 }
@@ -85,7 +87,7 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     tooDark: input.tooDark,
     headIntrusion: input.headIntrusion,
   });
-  const step2 = evaluatePortraitStep2(input.keypoints, input.template);
+  const step2 = evaluatePortraitStep2(input.keypoints, input.template, state.focus);
 
   const framingLost = isStep1ExitMisaligned(step1, input.shaking);
   const poseLost = isStep2ExitMisaligned(step2);
@@ -169,10 +171,16 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
   const guidesVisible = next.phase !== 'clean';
   const fading = next.phase === 'step1_aligned' || next.phase === 'step2_aligned';
   const showSilhouette = next.phase === 'step2' || next.phase === 'step2_aligned';
+  // 淡出期间可能落在 22°～32° 的滞回区间，此时黄圈已经隐藏，不能再下发移动口令。
+  const hiddenAdjustment = next.phase === 'step2_aligned' && step2.arrows.length > 0;
+  if (showSilhouette) {
+    const focus = input.shaking || hiddenAdjustment ? undefined : step2.arrows[0] ?? step2.confirmed ?? undefined;
+    next = { ...next, focus };
+  }
   const guidanceState = toGuidanceState(next.phase);
   const framingOnly = (next.phase === 'pose_unavailable' && step2.comparedGroups === 0) ||
     (next.phase === 'step1_aligned' && step2.templateGroups === 0);
-  const activeStep = framingOnly
+  const activeStep = input.shaking ? { ...step1.step, state: guidanceState } : framingOnly
     ? { ...step2.step, state: guidanceState }
     : showSilhouette ? step2.step : step1.step;
 
@@ -192,7 +200,7 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     snapshot: {
       state: guidanceState,
       lockedTemplateId: input.template.id,
-      step: guidesVisible ? activeStep : null,
+      step: guidesVisible && !hiddenAdjustment ? activeStep : null,
       compositionScore: null,
     },
   };

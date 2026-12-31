@@ -5,6 +5,7 @@ import type { LockedSubjectPoint } from '../camera/types';
 import type { HorizonState } from '../camera/useHorizon';
 import { routeLandscapeScene, subjectSignalFromLock } from '../vision/subjectRoute';
 import { landscapeShotAdvice } from './landscapeAdvice';
+import { LEVEL_OFF, stepLevel, type LevelState } from './level';
 import type { LandscapeTemplateId } from './landscape';
 import {
   INITIAL_LANDSCAPE_FSM,
@@ -14,7 +15,7 @@ import {
 } from './landscapeFsm';
 
 export interface LandscapeGuidanceView extends LandscapeFsmOutput {
-  rollDeg: number;
+  level: LevelState;
 }
 
 const HIDDEN_VIEW: LandscapeGuidanceView = {
@@ -30,7 +31,7 @@ const HIDDEN_VIEW: LandscapeGuidanceView = {
   guidesVisible: false,
   fading: false,
   alignedVisual: false,
-  rollDeg: 0,
+  level: LEVEL_OFF,
 };
 
 export function useLandscapeGuidance({
@@ -55,11 +56,13 @@ export function useLandscapeGuidance({
   paused?: boolean;
 }): LandscapeGuidanceView & { shotAdvice: string | null } {
   const fsmRef = useRef<LandscapeFsmState>(INITIAL_LANDSCAPE_FSM);
+  const levelRef = useRef(LEVEL_OFF);
   const [view, setView] = useState<LandscapeGuidanceView>(HIDDEN_VIEW);
 
   useEffect(() => {
     if (!active) {
       fsmRef.current = INITIAL_LANDSCAPE_FSM;
+      levelRef.current = LEVEL_OFF;
       setView(HIDDEN_VIEW);
       return;
     }
@@ -68,9 +71,10 @@ export function useLandscapeGuidance({
       if (paused) {
         return;
       }
+      const now = Date.now();
       const output = stepLandscapeFsm(fsmRef.current, {
         enabled: true,
-        now: Date.now(),
+        now,
         rollDeg: horizon.rollDeg,
         horizonReliable: horizon.reliable,
         shaking: horizon.shaking,
@@ -80,10 +84,14 @@ export function useLandscapeGuidance({
         tooDark,
       });
       fsmRef.current = output.state;
-      if (output.haptic && hapticsEnabled && !paused) {
+      const level = stepLevel(levelRef.current, now, horizon.rollDeg,
+        horizon.reliable && !horizon.shaking && !tooDark && output.guidesVisible,
+        output.evalResult?.step.id.startsWith('horizon-') ?? false);
+      levelRef.current = level;
+      if ((output.haptic || (level.haptic && !output.evalResult?.aligned)) && hapticsEnabled && !paused) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }
-      setView({ ...output, rollDeg: horizon.rollDeg });
+      setView({ ...output, level });
     };
 
     tick();

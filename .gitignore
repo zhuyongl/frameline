@@ -128,6 +128,7 @@ tools/training/output/
 *.pth
 *.tflite
 *.mlmodel
+app/assets/models/*.part
 *.ort
 *.safetensors
 *.ckpt

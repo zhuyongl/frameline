@@ -85,7 +85,7 @@ describe('portrait framing and pose tolerance', () => {
     wrist.y = Math.max(0, wrist.y - 0.24);
     const result = evaluatePortraitStep2(live, template);
     assert.equal(result.aligned, false);
-    assert.ok(result.arrows.length >= 1);
+    assert.equal(result.arrows.length, 1);
     assert.ok(result.arrows.every((arrow) => arrow.id.includes('elbow') || arrow.id.includes('shoulder') || arrow.id.includes('hip') || arrow.id.includes('knee')));
   });
 
@@ -175,6 +175,39 @@ describe('portrait framing and pose tolerance', () => {
     });
     assert.equal(mixed.step.id, 'horizon');
     assert.equal(isStep1ExitMisaligned(mixed, false), true);
+  });
+
+  it('shows one actionable joint, stabilizes a close tie and releases a hidden joint', () => {
+    const template = templateById('street-01');
+    function pose(left: number, right: number) {
+      const points = clonePose(template).map(p => ({ ...p, visibility: 0 }));
+      for (const side of [0, 1]) {
+        const x = side ? 0.7 : 0.3;
+        const rad = (side ? right : left) * Math.PI / 180;
+        Object.assign(points[11 + side]!, { x: x + 0.2, y: 0.5, visibility: 1 });
+        Object.assign(points[13 + side]!, { x, y: 0.5, visibility: 1 });
+        Object.assign(points[15 + side]!, { x: x + 0.2 * Math.cos(rad), y: 0.5 + 0.2 * Math.sin(rad), visibility: 1 });
+      }
+      return points;
+    }
+    const target = { ...template, poseSpec: { ...template.poseSpec!, keypoints: pose(90, 90) } };
+    const first = evaluatePortraitStep2(pose(130, 122), target);
+    assert.deepEqual(first.arrows.map(a => a.id), ['left-elbow']);
+    assert.equal(first.step.message, '左肘再弯一点');
+    assert.equal(first.step.direction, null);
+    const close = evaluatePortraitStep2(pose(130, 133), target, first.arrows[0]);
+    assert.equal(close.arrows[0]?.id, 'left-elbow');
+    assert.ok(Math.abs(close.maxAngleDeg! - 43) < 0.01);
+    const switchSide = evaluatePortraitStep2(pose(130, 140), target, first.arrows[0]);
+    assert.equal(switchSide.arrows[0]?.id, 'right-elbow');
+    assert.match(switchSide.step.message, /右肘/);
+    const hidden = pose(130, 122);
+    hidden[13]!.visibility = 0;
+    assert.equal(evaluatePortraitStep2(hidden, target, first.arrows[0]).arrows[0]?.id, 'right-elbow');
+    const done = evaluatePortraitStep2(pose(90, 90), target, first.arrows[0]);
+    assert.equal(done.confirmed?.id, 'left-elbow');
+    assert.equal(done.arrows.length, 0);
+    assert.equal(evaluatePortraitStep2(null, target, first.arrows[0]).confirmed, null);
   });
 
   it('measures raw elbow degrees and ignores coincident keypoints', () => {

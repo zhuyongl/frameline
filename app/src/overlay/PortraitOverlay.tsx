@@ -1,243 +1,113 @@
-import {
-  Canvas,
-  DashPathEffect,
-  Group,
-  Line,
-  Path,
-  Rect,
-  Skia,
-  vec,
-} from '@shopify/react-native-skia';
+import { Canvas, Circle, Group, Skia } from '@shopify/react-native-skia';
 import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { horizonLineAngleDeg } from '../camera/horizon';
-import type { PortraitStep1Result, PortraitStep2Result } from '../engine/portrait';
+import type { LevelState } from '../engine/level';
+import type { PortraitStep2Result } from '../engine/portrait';
 import type { GuidanceDirection, TemplateSpec } from '../types';
-import { horizonGuideLine } from './geometry';
+import { framingCorners, poseMarker } from './geometry';
+import { GOLD, GuidePath, guideSymbol, LevelMeter, MINT, SHADOW, useGuideOpacity, WHITE } from './GuidePrimitives';
 
-const GUIDE = 'rgba(245,245,245,0.88)';
-const GUIDE_DIM = 'rgba(245,245,245,0.48)';
-const GUIDE_SOFT = 'rgba(245,245,245,0.28)';
-const HALO = 'rgba(0,0,0,0.58)';
-const HALO_SOFT = 'rgba(0,0,0,0.24)';
-const ALIGNED = '#7DDC8A';
-const ARROW = '#F2C14E';
+function TargetRing({ x, y }: { x: number; y: number }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const pulse = Animated.loop(Animated.sequence([1.12, 1].map(toValue =>
+      Animated.timing(scale, { toValue, duration: 800, useNativeDriver: true, isInteraction: false }),
+    )));
+    pulse.start();
+    return () => pulse.stop();
+  }, [scale]);
+  return (
+    <Animated.View pointerEvents="none" style={[styles.ring, {
+      left: x - 11, top: y - 11, transform: [{ scale }],
+    }]}>
+      <View style={styles.ringInner} />
+    </Animated.View>
+  );
+}
 
 export function PortraitOverlay({
-  width,
-  height,
-  rollDeg,
-  template,
-  step1: _step1,
-  step2,
-  visible,
-  alignedVisual,
-  fading,
-  showSilhouette,
-  hint,
-  direction,
-  guideOpacity = 1,
-  flippedHorizontal = false,
-  onSkipPose,
+  width, height, level, template, step2, visible, alignedVisual, fading,
+  showSilhouette, suppressPose, hint, direction, guideOpacity = 1,
+  flippedHorizontal = false, onSkipPose,
 }: {
   width: number;
   height: number;
-  rollDeg: number;
+  level: LevelState;
   template: TemplateSpec | null;
-  step1: PortraitStep1Result | null;
   step2: PortraitStep2Result | null;
   visible: boolean;
   alignedVisual: boolean;
   fading: boolean;
   showSilhouette: boolean;
+  suppressPose: boolean;
   hint: string | null;
   direction: GuidanceDirection | null;
   guideOpacity?: number;
   flippedHorizontal?: boolean;
   onSkipPose?: () => void;
 }) {
-  const opacity = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (!visible) {
-      opacity.setValue(0);
-      return;
-    }
-    if (fading) {
-      const animation = Animated.timing(opacity, {
-        toValue: 0,
-        duration: 650,
-        useNativeDriver: true,
-      });
-      animation.start();
-      return () => animation.stop();
-    }
-    opacity.setValue(guideOpacity);
-    return undefined;
-  }, [fading, guideOpacity, opacity, visible]);
-
+  const opacity = useGuideOpacity(visible, fading, guideOpacity);
+  const svg = template?.poseSpec?.contourSvgPath;
   const contour = useMemo(() => {
-    const svg = template?.poseSpec?.contourSvgPath;
-    if (!svg) {
-      return null;
-    }
-    return Skia.Path.MakeFromSVGString(svg);
-  }, [template]);
+    if (!svg || width <= 1 || height <= 1) return null;
+    const path = Skia.Path.MakeFromSVGString(svg);
+    if (!path) return null;
+    // 先投影到取景坐标，再用固定 dp 描边，避免横竖线与不同画幅的虚线疏密失衡。
+    const matrix = Skia.Matrix();
+    if (flippedHorizontal) matrix.translate(width, 0);
+    matrix.scale(flippedHorizontal ? -width : width, height);
+    const builder = Skia.PathBuilder.MakeFromPath(path);
+    builder.transform(matrix);
+    return builder.build();
+  }, [svg, width, height, flippedHorizontal]);
 
-  if (!visible || width <= 1 || height <= 1) {
-    return null;
-  }
-
-  const color = alignedVisual ? ALIGNED : GUIDE;
-  const horizon = horizonGuideLine(width, height, horizonLineAngleDeg(rollDeg));
-  const box = framingBox(template, width, height);
-  const maxDim = Math.max(width, height);
-  const contourTransform = flippedHorizontal
-    ? [{ translateX: width }, { scaleX: -width }, { scaleY: height }]
-    : [{ scaleX: width }, { scaleY: height }];
-  const horizonStroke = alignedVisual ? 2.2 : 1.6;
+  if (!visible || width <= 1 || height <= 1) return null;
+  const corners = !showSilhouette && template
+    ? framingCorners(width, height, template.framingSpec, contour?.getBounds()) : '';
   const showSkipButton = showSilhouette && !alignedVisual && !fading && Boolean(onSkipPose);
+  const focus = showSilhouette && !suppressPose && !fading ? step2?.arrows[0] : null;
+  const marker = focus ? poseMarker(width, height, focus) : null;
+  const done = showSilhouette && !suppressPose && fading && step2?.confirmed
+    ? poseMarker(width, height, step2.confirmed) : null;
 
   return (
     <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { opacity }]}>
       <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
-        {/* 水平参考线双描边 */}
-        <Line
-          p1={vec(horizon.x1, horizon.y1)}
-          p2={vec(horizon.x2, horizon.y2)}
-          color={HALO}
-          style="stroke"
-          strokeWidth={horizonStroke + 2.2}
-        >
-          {alignedVisual ? null : <DashPathEffect intervals={[10, 7]} />}
-        </Line>
-        <Line
-          p1={vec(horizon.x1, horizon.y1)}
-          p2={vec(horizon.x2, horizon.y2)}
-          color={color}
-          style="stroke"
-          strokeWidth={horizonStroke}
-        >
-          {alignedVisual ? null : <DashPathEffect intervals={[10, 7]} />}
-        </Line>
-
-        {/* Step 1 构图站位框与低透明度柔滑轮廓参考 */}
-        {!showSilhouette && box ? (
-          <>
-            <Rect
-              x={box.x}
-              y={box.y}
-              width={box.width}
-              height={box.height}
-              color={HALO}
-              style="stroke"
-              strokeWidth={3.5}
-            >
-              {alignedVisual ? null : <DashPathEffect intervals={[8, 6]} />}
-            </Rect>
-            <Rect
-              x={box.x}
-              y={box.y}
-              width={box.width}
-              height={box.height}
-              color={alignedVisual ? ALIGNED : GUIDE_DIM}
-              style="stroke"
-              strokeWidth={1.5}
-            >
-              {alignedVisual ? null : <DashPathEffect intervals={[8, 6]} />}
-            </Rect>
-            <Line
-              p1={vec(box.x, box.headroomY)}
-              p2={vec(box.x + box.width, box.headroomY)}
-              color={HALO}
-              style="stroke"
-              strokeWidth={3.2}
-            >
-              {alignedVisual ? null : <DashPathEffect intervals={[5, 5]} />}
-            </Line>
-            <Line
-              p1={vec(box.x, box.headroomY)}
-              p2={vec(box.x + box.width, box.headroomY)}
-              color={alignedVisual ? ALIGNED : GUIDE_DIM}
-              style="stroke"
-              strokeWidth={1.2}
-            >
-              {alignedVisual ? null : <DashPathEffect intervals={[5, 5]} />}
-            </Line>
-          </>
-        ) : null}
-
-        {!showSilhouette && contour ? (
-          <Group transform={contourTransform}>
-            <Path
-              path={contour}
-              color={HALO_SOFT}
-              style="stroke"
-              strokeWidth={3.4 / maxDim}
-            >
-              <DashPathEffect intervals={[0.02, 0.016]} />
-            </Path>
-            <Path
-              path={contour}
-              color={GUIDE_SOFT}
-              style="stroke"
-              strokeWidth={1.5 / maxDim}
-            >
-              <DashPathEffect intervals={[0.02, 0.016]} />
-            </Path>
+        {contour && (
+          <Group opacity={showSilhouette ? (alignedVisual ? 0.2 : 0.46) : 0.24}>
+            <GuidePath path={contour} dotted />
+          </Group>
+        )}
+        {corners ? (
+          <Group opacity={level.mode === 'tilted' ? 0.45 : 0.86}>
+            <GuidePath path={corners} weight={2} color={fading ? MINT : WHITE} />
           </Group>
         ) : null}
-
-        {/* Step 2 全高亮人形轮廓 + 肢体引导箭头双描边 */}
-        {showSilhouette && contour ? (
-          <Group transform={contourTransform}>
-            <Path
-              path={contour}
-              color={HALO}
-              style="stroke"
-              strokeWidth={4.6 / maxDim}
-            >
-              {alignedVisual ? null : <DashPathEffect intervals={[0.018, 0.014]} />}
-            </Path>
-            <Path
-              path={contour}
-              color={color}
-              style="stroke"
-              strokeWidth={2.2 / maxDim}
-            >
-              {alignedVisual ? null : <DashPathEffect intervals={[0.018, 0.014]} />}
-            </Path>
+        {marker && (
+          <Group>
+            <Circle cx={marker.x} cy={marker.y} r={5} color={SHADOW} />
+            <Circle cx={marker.x} cy={marker.y} r={3.6} color={WHITE} />
+            {marker.path ? <GuidePath path={marker.path} color={GOLD} weight={2.4} /> : null}
           </Group>
-        ) : null}
-        {showSilhouette && step2
-          ? step2.arrows.map((arrow) => (
-              <Group key={arrow.id}>
-                <Line
-                  p1={vec(arrow.fromX * width, arrow.fromY * height)}
-                  p2={vec(arrow.toX * width, arrow.toY * height)}
-                  color={HALO}
-                  style="stroke"
-                  strokeWidth={5.4}
-                />
-                <Line
-                  p1={vec(arrow.fromX * width, arrow.fromY * height)}
-                  p2={vec(arrow.toX * width, arrow.toY * height)}
-                  color={ARROW}
-                  style="stroke"
-                  strokeWidth={3}
-                />
-              </Group>
-            ))
-          : null}
+        )}
+        {done && (
+          <Group>
+            <Circle cx={done.x} cy={done.y} r={11} color="rgba(12,40,32,0.66)" />
+            <Circle cx={done.x} cy={done.y} r={11} color={MINT} style="stroke" strokeWidth={2} />
+            <GuidePath path={`M${done.x - 5} ${done.y} l3.5 3.5 l7 -7`} color={MINT} weight={2.2} />
+          </Group>
+        )}
       </Canvas>
+      <LevelMeter level={level} />
+      {marker && <TargetRing key={focus?.id} x={marker.tx} y={marker.ty} />}
       {hint || showSkipButton ? (
         <View pointerEvents="box-none" style={styles.hintWrap}>
           <View pointerEvents="box-none" style={styles.hintRow}>
             {hint ? (
               <View pointerEvents="none" style={styles.hintPill}>
-                <Text style={[styles.hintText, alignedVisual && styles.hintAligned]}>
-                  {arrowFor(direction)}
+                <Text style={[styles.hintText, alignedVisual && !suppressPose && styles.hintAligned]}>
+                  {showSilhouette || suppressPose ? '' : guideSymbol(direction)}
                   {hint}
                 </Text>
               </View>
@@ -254,46 +124,13 @@ export function PortraitOverlay({
   );
 }
 
-function framingBox(template: TemplateSpec | null, width: number, height: number) {
-  if (!template) {
-    return null;
-  }
-  const spec = template.framingSpec;
-  const boxHeight = Math.max(0.18, spec.heightRatio) * height;
-  const boxWidth = Math.max(0.16, spec.heightRatio * 0.42) * width;
-  const cx = spec.cx * width;
-  const top = spec.headroom * height;
-  return {
-    x: cx - boxWidth / 2,
-    y: top,
-    width: boxWidth,
-    height: boxHeight,
-    headroomY: spec.headroom * height,
-  };
-}
-
-function arrowFor(direction: GuidanceDirection | null): string {
-  switch (direction) {
-    case 'left':
-    case 'rotate_ccw':
-      return '← ';
-    case 'right':
-    case 'rotate_cw':
-      return '→ ';
-    case 'up':
-      return '↑ ';
-    case 'down':
-      return '↓ ';
-    case 'forward':
-      return '↑ ';
-    case 'back':
-      return '↓ ';
-    default:
-      return '';
-  }
-}
-
 const styles = StyleSheet.create({
+  ring: {
+    position: 'absolute', width: 22, height: 22, borderRadius: 11, borderColor: SHADOW, borderWidth: 1,
+  },
+  ringInner: {
+    flex: 1, borderRadius: 10, borderColor: GOLD, borderWidth: 2.2, backgroundColor: 'rgba(48,33,0,0.16)',
+  },
   hintWrap: {
     position: 'absolute',
     bottom: 56,
@@ -320,7 +157,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   hintAligned: {
-    color: '#7DDC8A',
+    color: MINT,
   },
   skipPoseBtn: {
     paddingHorizontal: 10,

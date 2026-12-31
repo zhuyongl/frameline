@@ -83,6 +83,30 @@ describe('portrait two-step state machine', () => {
     assert.equal(output.snapshot.state, 'CLEAN_CAPTURE');
   });
 
+  it('does not request a hidden target during the pose confirmation fade', () => {
+    const elbowPose = (degrees: number, x: number) => {
+      const points = keypoints.map(p => ({ ...p, visibility: 0 }));
+      const rad = degrees * Math.PI / 180;
+      Object.assign(points[11]!, { x: x + 0.2, y: 0.5, visibility: 1 });
+      Object.assign(points[13]!, { x, y: 0.5, visibility: 1 });
+      Object.assign(points[15]!, { x: x + 0.2 * Math.cos(rad), y: 0.5 + 0.2 * Math.sin(rad), visibility: 1 });
+      return points;
+    };
+    const target = { ...alignedInput.template, poseSpec: {
+      ...alignedInput.template.poseSpec!, keypoints: elbowPose(90, 0.5),
+    } };
+    const input = { ...alignedInput, template: target, now: 200 };
+    const start = { phase: 'step2_aligned' as const, pendingSince: null, alignedAt: 0 };
+    const drift = stepPortraitFsm(start, { ...input, keypoints: elbowPose(116, 0.6) });
+    assert.equal(drift.fading, true);
+    assert.equal(drift.snapshot.step, null);
+    assert.equal(drift.state.focus, undefined);
+    const lost = stepPortraitFsm(drift.state, { ...input, now: 300, keypoints: elbowPose(130, 0.6) });
+    assert.equal(lost.fading, false);
+    assert.equal(lost.snapshot.step?.id, 'pose-adjust');
+    assert.equal(lost.state.focus?.id, 'left-elbow');
+  });
+
   it('does not flicker back for a small move, and returns after a large sustained miss', () => {
     let output = stepPortraitFsm(INITIAL_PORTRAIT_FSM, { ...alignedInput, now: 0 });
     output = stepPortraitFsm(output.state, { ...alignedInput, now: ALIGN_HOLD_MS });

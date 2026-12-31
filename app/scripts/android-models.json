@@ -1,0 +1,18 @@
+[
+  {
+    "name": "pose_landmarker_full.task",
+    "sha256": "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1",
+    "urls": [
+      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
+      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task"
+    ]
+  },
+  {
+    "name": "mobileclip_s0_vision.onnx",
+    "sha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0",
+    "urls": [
+      "https://huggingface.co/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/onnx/vision_model.onnx",
+      "https://huggingface.co/Xenova/mobileclip_s0/resolve/main/onnx/vision_model.onnx"
+    ]
+  }
+]

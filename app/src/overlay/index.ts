@@ -1,6 +1,6 @@
 /**
- * 虚线视觉与触觉层入口。
- * M2 绘制风景水平线与构图虚线；M3 绘制人像站位框与柔滑人形轮廓；
+ * 取景辅助层入口。
+ * 人像与风景共用三段式水平仪，人像使用四角站位标记和单关节引导。
  * Phase 1 新增 Ghost Overlay、首次权限说明（M01）、最近拍摄队列（M06）和设置页（M07）。
  */
 export { LandscapeOverlay } from './LandscapeOverlay';

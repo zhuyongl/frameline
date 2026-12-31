@@ -23,6 +23,7 @@ import {
 } from '../vision/templateLock';
 import type { VisionDiagnostics } from './usePortraitVision';
 import { mirrorTemplateHorizontal } from './mirror';
+import { LEVEL_OFF, stepLevel, type LevelState } from './level';
 import { observeFromTap, observePerson } from './portrait';
 import {
   INITIAL_PORTRAIT_FSM,
@@ -35,7 +36,7 @@ import type { UnifiedVisionState } from './useUnifiedVision';
 const STABLE_MS = 600;
 
 export interface PortraitGuidanceView extends PortraitFsmOutput {
-  rollDeg: number;
+  level: LevelState;
   template: TemplateSpec | null;
   candidates: TemplateSpec[];
   lock: TemplateLockState;
@@ -62,7 +63,7 @@ const HIDDEN_VIEW: PortraitGuidanceView = {
   fading: false,
   alignedVisual: false,
   showSilhouette: false,
-  rollDeg: 0,
+  level: LEVEL_OFF,
   template: null,
   candidates: [],
   lock: INITIAL_TEMPLATE_LOCK,
@@ -157,6 +158,7 @@ export function usePortraitGuidance({
   const lockRef = useRef(lock);
   lockRef.current = lock;
   const fsmRef = useRef<PortraitFsmState>(INITIAL_PORTRAIT_FSM);
+  const levelRef = useRef(LEVEL_OFF);
   const stableSinceRef = useRef<number | null>(null);
   const recommendingRef = useRef(false);
   const baselineEmbeddingRef = useRef<Float32Array | null>(null);
@@ -210,6 +212,7 @@ export function usePortraitGuidance({
       setSceneToast(null);
       setSkippedTemplateId(null);
       skippedTemplateIdRef.current = null;
+      levelRef.current = LEVEL_OFF;
       setView(HIDDEN_VIEW);
     }
   }, [enabled]);
@@ -436,7 +439,12 @@ export function usePortraitGuidance({
         skipPose: skipPoseActive,
       });
       fsmRef.current = output.state;
-      if (output.haptic && hapticsEnabled && !paused) {
+      const level = stepLevel(levelRef.current, now, horizon.rollDeg,
+        horizon.reliable && !horizon.shaking && !vision.tooDark &&
+        output.guidesVisible && !output.showSilhouette && output.state.phase !== 'pose_unavailable',
+        output.step1?.step.id === 'horizon');
+      levelRef.current = level;
+      if ((output.haptic || (level.haptic && !output.step1?.aligned)) && hapticsEnabled && !paused) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }
       const candidates = nextLock.candidateIds
@@ -444,7 +452,7 @@ export function usePortraitGuidance({
         .filter((item): item is TemplateSpec => item != null);
       setView({
         ...output,
-        rollDeg: horizon.rollDeg,
+        level,
         template,
         candidates,
         lock: nextLock,

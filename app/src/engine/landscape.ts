@@ -2,6 +2,7 @@ import type { GuidanceDirection, GuidanceStep } from '../types';
 import type { LandscapeSceneKind, SubjectSignal } from '../vision/subjectRoute';
 import { isHorizonLevel } from '../camera/horizon';
 import { DARK_HINT } from '../vision/frameStats';
+import { HORIZON_ENTER_DEG, HORIZON_EXIT_DEG } from './level';
 
 export type LandscapeTemplateId = 'thirds' | 'symmetry' | 'golden' | 'leading';
 
@@ -22,8 +23,7 @@ export const LANDSCAPE_TEMPLATES: LandscapeTemplate[] = [
   { id: 'leading', label: '引导' },
 ];
 
-export const HORIZON_ENTER_DEG = 1.2;
-export const HORIZON_EXIT_DEG = 2.6;
+export { HORIZON_ENTER_DEG, HORIZON_EXIT_DEG };
 export const SUBJECT_ENTER_OFFSET = 0.06;
 export const SUBJECT_EXIT_OFFSET = 0.14;
 

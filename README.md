@@ -9,7 +9,7 @@
 | 范围 | 当前实现（Phase 1 待真机验收） | v1.0 目标（Phase 0～3） |
 | --- | --- | --- |
 | 相机与拍摄 | 照片和任务登记后释放快门，后台串行保存，支持 3s/10s 倒计时 | 实测连续拍摄、磁盘满、拒权、保存中断和重启恢复 |
-| 交互与帮拍 | 三模式、快门旁参考库、叠影、翻转、轮廓常驻和双层描边 | 验证智能分流、主体点选及强光下的可见度 |
+| 交互与帮拍 | 三模式、参考库、叠影、翻转、[方案 A 单关节引导和三段式水平仪](docs/MOBILE_INTERACTION.md#viewfinder-guides) | [真机验证](app/README.md#guide-checks)强光可见度、关节切换、镜像、回正与淡出 |
 | 构图与模型 | Android 预览快照和 iOS 帧输出共用调度，保留 MediaPipe / Apple Vision 姿态、MobileCLIP 场景检索及 A/B 对照脚本 | Phase 1 测吞吐与发热，对比 lite 与 full。Phase 2 评估 CACNet / GAIC，达标后按平台启用 |
 | 参考与参考导入 | 28 张内置模板、离线个人包和相册导入，新导入的私人参考保存去定位副本并随参考删除 | Phase 1 验证缺场景模型手动入库，Phase 2 补齐景别和向量补算 |
 | 双端交付 | Android 已有 MediaPipe + ONNX，iOS 使用 Apple Vision，已清理无效下载 | Phase 1 完成 Android 实测与 GitHub Actions 无签名 IPA（Sideloadly 自签）冒烟，Phase 2 评估双端统一 ONNX Runtime Mobile，Phase 3 双端真机收口 |
@@ -41,7 +41,21 @@ frameline/
 
 日常在 **Windows** 上开发，用 USB 连接 **Android 真机** 做本地热调试；同时从 Phase 1 起通过 **GitHub Actions** 云端打无签名 iOS `.ipa`，再在 Windows 用 **Sideloadly** 自签安装到主力 iPhone 做早期冒烟与验收（无需付费 Apple Developer 账号）。
 
-原生相机和视觉能力需要 **Expo Dev Client**（或 iOS Release 独立包），Expo Go 无法运行。以下各节命令从仓库根目录开始。
+原生相机和视觉能力需要 **Expo Dev Client** 或双端 Release 独立包，Expo Go 无法运行。以下各节命令从仓库根目录开始。
+
+### Android 一键打包
+
+按[环境与打包说明](app/README.md#android-apk)准备 Node.js、Python、JDK 和 Android SDK。无需连接手机。
+
+```powershell
+Set-Location app
+npm ci                 # 首次或依赖变更后执行
+npm run build:apk
+```
+
+Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同目录有 `.apk.sha256`。默认内置离线 JS、MediaPipe Pose Landmarker Full 和 MobileCLIP-S0 视觉编码器，面向 ARM64 真机。默认用调试证书签名，仅供测试。
+
+云端在 **Actions → [Build Android APK](.github/workflows/android-apk.yml) → Run workflow** 选择 Release，下载并解压 `FrameLine-android-Release-apk`。本地与云端执行相同的模型、包内容和签名检查。
 
 ### 1. Android 安装与 USB 真机调试
 

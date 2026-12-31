@@ -24,7 +24,7 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 
 ## 本地运行
 
-建议使用 Node.js 22.13 以上的 22.x 版本。新增 Worklets 原生依赖后，两端均需重建开发包。原生相机能力必须使用 Dev Client，不能用 Expo Go。
+建议使用 Node.js 22.13 以上的 22.x 版本。新增 Worklets 原生依赖后，两端均需重建开发包。原生相机热调试使用 Dev Client，不能用 Expo Go。
 
 ```bat
 cd /d D:\frameline\app
@@ -44,6 +44,70 @@ npx expo run:android --device
 npm run typecheck
 npm test
 ```
+
+<a id="android-apk"></a>
+## Android 本地和云端打包
+
+### 首次准备
+
+使用 Node.js 22.13+（22.x）、Python 3.10+（命令为 `python`）、JDK 17。设置 `JAVA_HOME`、`ANDROID_HOME`，将 Java、Android SDK 的 `platform-tools` 和 `cmdline-tools/latest/bin` 加入 PATH。用 Android Studio SDK Manager 或以下命令安装组件并接受许可。项目通过 Expo 生成 Gradle Wrapper，无需全局安装 Gradle。
+
+```powershell
+sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.31.6"
+Set-Location D:\frameline\app
+npm ci
+npm run build:apk
+```
+
+### 日常命令
+
+在 `app/` 下执行。打包无需手机，交付文件统一位于仓库根目录的 `dist/android/`，每个包附同名 `.sha256` 文件。目录和模型权重均不提交 Git。
+
+| 命令 | 产物和用途 |
+| --- | --- |
+| `npm run build:apk` | `FrameLine-Release.apk`，内置 JS，脱离 Metro 运行 |
+| `npm run build:apk:clean` | 先执行 Gradle clean，再构建同名 Release APK。保留原生工程与模型缓存 |
+| `npm run build:apk:debug` | `FrameLine-Debug.apk`，用于连接 Metro 热调试 |
+| `npm run install:apk` | 校验已有 Release APK 和摘要，再通过 `adb install -r` 覆盖安装。请只连接一台已授权设备 |
+| `npm run build:aab` | `FrameLine-Release.aab`，用于检查 Android App Bundle，不能直接用 adb 安装 |
+| `npm run android` | 保留原有 Dev Client 编译、选机和调试流程 |
+
+默认只编译 `arm64-v8a`。Release 是构建模式，当前 Expo 工程使用调试证书签名，限内部测试。正式发布需单独配置受保护的签名密钥。已有安装与新包签名不同时，覆盖安装会失败。请保留原签名重打包，避免直接卸载导致本地参考丢失。
+
+### 模型、打包和校验
+
+1. [下载脚本](scripts/fetch-models.mjs)按[模型清单](scripts/android-models.json)检查 `assets/models/`。姿态使用 `pose_landmarker_full.task`，场景检索使用 `mobileclip_s0_vision.onnx`。缓存缺失或校验不符时从 Google 和 Hugging Face 下载。网络受限时可手动放入同一版本文件，重跑命令。任一模型校验失败都会停止打包。
+2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只在源目录存在时随包分发。默认两个基础模型不包含 Phase 2 候选构图模型。
+3. 生成后检查压缩包、清单、DEX、ARM64 推理库、Release JS 和包内两个模型的 SHA-256。为防止 R8 误删原生推理依赖，检查 DEX 是否保留 ONNX 的 `TensorInfo`、`OnnxTensor`、`NodeInfo` 类型描述符。APK 额外检查签名、应用标识 `com.frameline.app` 和调试标记。通过后才替换对应交付文件。构建失败时目录中可能仍有上一次的包，请核对命令结果。
+
+### GitHub Actions
+
+将[工作流](../.github/workflows/android-apk.yml)合入默认分支后，进入 **Actions → Build Android APK → Run workflow**，选择分支和 Release（默认）或 Debug。工作流在 Ubuntu 上安装工具链，运行 `npm ci`、类型检查、应用和打包脚本单测，复用上表的 APK 命令。命中模型缓存后仍校验哈希。无需上传模型、签名密钥或连接真机。
+
+成功后从 Artifacts 下载 `FrameLine-android-Release-apk` 或 `FrameLine-android-Debug-apk`，解压至 `dist/android/`。产物保留 14 天。打包阶段失败时查看工作流输出和可用的 `android-build-logs-*`（保留 5 天）。以下命令从仓库根目录校验 Release。
+
+```powershell
+$file = 'dist/android/FrameLine-Release.apk'
+$expected = ((Get-Content "$file.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'APK 校验失败，请重新下载' }
+```
+
+真机验收时关闭 Metro 并断网冷启动，确认相机预览、姿态关键点、场景检索和拍照保存都正常。记录 APK 摘要、设备和系统版本，再做以下压测。
+
+<a id="guide-checks"></a>
+## Phase 1 取景辅助真机验证
+
+用上面的 Release APK 断网启动，先将辅助等级设为「显示」。以下项目需要在手机上确认，自动测试仅覆盖计算和状态分支。
+
+| 操作 | 预期 |
+| --- | --- |
+| 人像模式手选街拍模板，让人物进出画面 | 站位只出现四个圆角短线，头顶没有重复横线。先显示淡轮廓，构图稳定后再进入姿势阶段 |
+| 同时改变两侧肘部角度，再调整黄圈标出的部位 | 每次只有一个白点和一个黄圈，距离够大才出现弧形箭头。关节位置重合时根据口令调整角度。遮住关节、快速扫动时不应残留错误箭头 |
+| 姿势达标、跳过姿势、翻转模板、切换原图叠影 | 达标后上次调整且仍可测的关节出现薄荷绿勾并淡出。跳过或不可测时不报姿势成功。翻转后的目标圈与轮廓一致，叠影模式不叠加关节和水平仪 |
+| 人像构图及风景模式下左右倾斜约 8°，再回正并稳持 | 两侧白线固定，金色中线向相反方向转动。回正合拢后人像淡出，风景在构图仍未完成时保留弱提示。平放、快速晃动时隐藏。检查震动开关与倒计时 |
+| 切换横竖屏和四种画幅，在亮墙、树叶、夜景前取景 | 对比轮廓清晰度与虚线间距。点按对焦、长按 👁、调淡、隐藏和拍照均可用，系统相册照片无辅助层 |
+
+反馈时请附机型、系统版本、画幅、模板和发生问题的拍摄阶段。若提供录屏，请选用可分享的测试画面。
 
 ## Android 连续拍摄压测（Windows）
 

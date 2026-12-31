@@ -24,7 +24,7 @@
 | [useUnifiedVision.ts](../app/src/engine/useUnifiedVision.ts)、[frameScheduler.ts](../app/src/vision/frameScheduler.ts) | 双端统一调度器每轮最多请求一张图，按各分析器到期时间串行分发 |
 | [nativeVision.ts](../app/src/vision/nativeVision.ts)、[frameline-vision](../app/modules/frameline-vision/) | 原生侧持有像素并完成缩放与推理，JS 只收小型结构化结果和计时；明确上报各能力就绪状态 |
 | [portrait.ts](../app/src/engine/portrait.ts)、[portraitFsm.ts](../app/src/engine/portraitFsm.ts)、[landscape.ts](../app/src/engine/landscape.ts) | 纯函数统一裁决一条界面引导状态，处理滞回、水平镜像翻转映射与参考叠影状态 |
-| [PortraitOverlay.tsx](../app/src/overlay/PortraitOverlay.tsx)、[LandscapeOverlay.tsx](../app/src/overlay/LandscapeOverlay.tsx) | Skia 纯绘制已裁决的点、线、双层描边轮廓、半透明参考叠影和建议框，不做状态判断 |
+| [PortraitOverlay.tsx](../app/src/overlay/PortraitOverlay.tsx)、[LandscapeOverlay.tsx](../app/src/overlay/LandscapeOverlay.tsx) | Skia 绘制轮廓、角标、关节箭头与风景网格。共用三段式水平仪和淡出动画。原图叠影由 GhostOverlay 单独显示 |
 | [templatePrefs.ts](../app/src/storage/templatePrefs.ts) | 本地模板、短期会话与模型缓存独立存储，全流程离线不发起照片上传 |
 
 ```text
@@ -109,6 +109,14 @@ type ShotPlan = {
 [构图与关节测量](../app/src/engine/portrait.ts)保留各项原始偏差。中心、身高占比、头顶留白、水平和关节角分别采用 6% / 14%、12 / 20 个百分点、4 / 8 个百分点、1.2° / 2.6°、22° / 32°。进入时各项不超过较小阈值，退出时任一项超过较大阈值。过暗、人物丢失、裁切等风险单独处理。
 
 [状态机](../app/src/engine/portraitFsm.ts)区分模板可测组和当前可比组。模板无有效关节时，构图稳定后显示「仅参考构图」再淡出。人物仍可定位但关节不可比时进入 `pose_unavailable`，短暂遮挡恢复后重新累计姿势达标时间，持续 1.2 秒则安静结束。不可测不等于姿势匹配，不触发姿势成功震动。
+
+### 2.5 Phase 1 · 单关节姿势引导与三段式水平仪
+
+- **关节选择**　[姿势评估](../app/src/engine/portrait.ts)继续计算 8 组关节中所有可测项。原始最大角度偏差决定达标与退出。仅在超过 22° 的候选中选一个显示，上次焦点仍可测且目标未变时给予 5° 排序优先量，减少近似误差导致的跳动。首帧和换目标直接定位，同一目标的白点按上次 35%、本次 65% 平滑。显示排序和平滑都不参与达标计算。
+- **单一反馈**　白点、黄圈、箭头和口令来自同一关节。位置接近但角度有偏差时可提示弯曲或伸直。关节不可测、快速晃动或智能模式多人待选择时不画旧箭头。稳定通过并且上次关节仍可测时才在该处显示确认勾。
+- **坐标与画幅**　[绘制几何](../app/src/overlay/geometry.ts)在预览坐标中裁定四角与箭头。模板关键点已由引擎翻转，SVG 原路径只在绘制前镜像一次。先将归一化路径投影到取景宽高，再以 1.6 dp 线宽、4.5 / 6 dp 虚实间隔描边，避免按宽高非等比缩放笔画。箭头终点避开目标圈，屏幕距离小于 32 dp 时省略弧线。
+- **水平反馈**　[水平状态](../app/src/engine/level.ts)复用原有重力读数，无新增传感器订阅。[水平仪](../app/src/overlay/GuidePrimitives.tsx)只旋转中央短线，方向为负滚转角。可靠读数进入 ±1.2° 后合拢，持续 500 ms 后锁定。锁定后保持安静，达到退出阈值 2.6° 或当前构图明确要求旋转时恢复提示。安静取景仍遵循原有 600 ms 重引导规则。手机平放、晃动、过暗和人像姿势阶段隐藏水平仪。
+- **触觉与渲染**　明显倾斜后首次校平允许轻震。构图同时达标时复用原状态机的轻震，避免同一帧重复触发。读取用户震动开关，倒计时暂停判断。取景层只处理显示，原图叠影、拍照裁剪、保存队列和模型推理独立运行。
 
 ## 三、统一帧调度、内存帧与双端推理栈
 
@@ -228,5 +236,6 @@ interface IFramingEvaluator {
 | 构图增强（Phase 2） | 对照 Android CPU 与设备可用的 ONNX 后端，先只记录后展示 | 2.5 可试 CoreML EP，单独核对算子分区、回退与真实耗时 | 关闭构图框，保留几何规则 |
 | 实时帧 | 预览快照，内存帧加速可选 | Frame Output 与 Worklets 必需 | 暂停识别，保留普通拍照 |
 
+- **Android ARM64 测试包（Phase 1）** 由本地和 [android-apk.yml](../.github/workflows/android-apk.yml) 共用 [构建脚本](../app/scripts/build_android.py)。[清单](../app/scripts/android-models.json)固定 MediaPipe Pose Full 与 MobileCLIP-S0 视觉模型哈希。下载缓存、Expo 生成资源与成品内的 `assets/frameline-models/` 三处必须一致。Release 还要包含 JS、MediaPipe 和 ONNX Runtime 原生库。[R8 保留规则](../app/modules/frameline-vision/android/consumer-rules.pro)保护 ONNX Runtime 通过 JNI 访问的类和成员。校验签名和包名后输出到 `dist/android/`，调试证书仅供内部验证。详见[打包手册](../app/README.md#android-apk)。
 - **早期无签名 IPA 冒烟（Phase 1）**：鉴于依赖版本较新（RN 0.88 + Expo 58 + VisionCamera v5），在 Phase 1 通过 [ios-ipa.yml](../.github/workflows/ios-ipa.yml) 在 `macos-26`、Xcode 26.6 Runner 生成无签名 `Release` `.ipa`，并用 Windows **Sideloadly** 自签装入主力 iPhone，尽早暴露 Pod / Nitro / Skia 链接问题，绝不拖到最后验收。
 - **清理 [FramelineVisionModule.swift](../app/modules/frameline-vision/ios/FramelineVisionModule.swift) 遗留问题**：立即移除 iOS 上对 `pose_landmarker_full.task` 的无意义下载，并在模型缺失时准确回报能力状态。

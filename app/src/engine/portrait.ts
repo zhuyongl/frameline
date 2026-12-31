@@ -4,9 +4,9 @@ import { CORE_JOINT_ANGLES, VISIBILITY_MIN } from '../vision/poseLandmarks';
 import { DARK_HINT } from '../vision/frameStats';
 import { portraitPitchAdvice } from './portraitPitch';
 import { detectPortraitWarnings, portraitZoomAdvice } from './portraitWarnings';
+import { HORIZON_ENTER_DEG, HORIZON_EXIT_DEG } from './level';
 
-export const HORIZON_ENTER_DEG = 1.2;
-export const HORIZON_EXIT_DEG = 2.6;
+export { HORIZON_ENTER_DEG, HORIZON_EXIT_DEG };
 export const CENTER_ENTER = 0.06;
 export const CENTER_EXIT = 0.14;
 export const HEIGHT_ENTER = 0.12;
@@ -62,6 +62,7 @@ export interface PortraitStep2Result {
   comparedGroups: number;
   maxAngleDeg: number | null;
   arrows: PoseArrow[];
+  confirmed: PoseArrow | null;
   step: GuidanceStep;
 }
 
@@ -251,15 +252,17 @@ function jointAngle(a?: PoseKeypoint, b?: PoseKeypoint, c?: PoseKeypoint): numbe
 export function evaluatePortraitStep2(
   live: PoseKeypoint[] | null,
   template: TemplateSpec,
+  previous?: PoseArrow,
 ): PortraitStep2Result {
   const target = template.poseSpec?.keypoints;
-  const arrows: PoseArrow[] = [];
   let templateGroups = 0;
   let comparedGroups = 0;
   let maxAngleDeg = 0;
-  let worstLabel = '姿势';
-  let worstLive: PoseKeypoint | null = null;
-  let worstTarget: PoseKeypoint | null = null;
+  let priority = 0;
+  let focus: PoseArrow | null = null;
+  let confirmed: PoseArrow | null = null;
+  let message = '';
+  let direction: GuidanceDirection | null = null;
 
   for (const joint of CORE_JOINT_ANGLES) {
     const targetB = target?.[joint.b];
@@ -271,21 +274,31 @@ export function evaluatePortraitStep2(
     if (!liveB || liveAngle == null) continue;
     comparedGroups += 1;
     const delta = Math.abs(liveAngle - targetAngle);
-    if (exceeds(delta, POSE_ANGLE_ENTER_DEG)) {
-      arrows.push({
-        id: joint.id,
-        fromX: liveB.x,
-        fromY: liveB.y,
-        toX: targetB.x,
-        toY: targetB.y,
-      });
+    maxAngleDeg = Math.max(maxAngleDeg, delta);
+    const same = previous?.id === joint.id &&
+      previous.toX === targetB.x && previous.toY === targetB.y;
+    if (!exceeds(delta, POSE_ANGLE_ENTER_DEG)) {
+      if (same) confirmed = { ...previous, fromX: liveB.x, fromY: liveB.y };
+      continue;
     }
-    if (delta > maxAngleDeg) {
-      maxAngleDeg = delta;
-      worstLabel = joint.label;
-      worstLive = liveB;
-      worstTarget = targetB;
-    }
+    // 只给当前可测且仍需调整的关节少量优先权，防止相近误差反复抢提示。
+    const rank = delta + (same ? 5 : 0);
+    if (rank <= priority) continue;
+    priority = rank;
+    focus = {
+      id: joint.id,
+      fromX: same ? previous.fromX * 0.35 + liveB.x * 0.65 : liveB.x,
+      fromY: same ? previous.fromY * 0.35 + liveB.y * 0.65 : liveB.y,
+      toX: targetB.x,
+      toY: targetB.y,
+    };
+    const label = joint.label.replace('臂', '肘').replace('腿', '膝');
+    direction = arrowDirection(liveB, targetB);
+    // 顶点位置相同也可能有角度差，例如只移动了手腕。
+    message = direction ? `${label}移到黄圈`
+      : joint.id.endsWith('elbow') || joint.id.endsWith('knee')
+        ? `${label}再${targetAngle < liveAngle ? '弯' : '伸直'}一点`
+        : `${label}角度跟随轮廓`;
   }
 
   if (comparedGroups === 0) {
@@ -295,29 +308,31 @@ export function evaluatePortraitStep2(
       comparedGroups,
       maxAngleDeg: null,
       arrows: [],
+      confirmed: null,
       step: step('pose-skip', '仅参考构图', null, false, 'STEP2_POSE'),
     };
   }
 
-  if (arrows.length === 0) {
+  if (!focus) {
     return {
       aligned: true,
       templateGroups,
       comparedGroups,
       maxAngleDeg,
       arrows: [],
+      confirmed,
       step: step('pose-ok', '姿势已对齐', null, true, 'STEP2_POSE'),
     };
   }
 
-  const direction = arrowDirection(worstLive, worstTarget);
   return {
     aligned: false,
     templateGroups,
     comparedGroups,
     maxAngleDeg,
-    arrows,
-    step: step('pose-adjust', `让对方${worstLabel}再靠近虚线一点`, direction, false, 'STEP2_POSE'),
+    arrows: [focus],
+    confirmed: null,
+    step: step('pose-adjust', message, direction, false, 'STEP2_POSE'),
   };
 }
 
