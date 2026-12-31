@@ -32,6 +32,10 @@ interface NativeVisionModule {
     message: string;
   }>;
   encodeScene(imagePath: string): Promise<{ ok: boolean; embedding: number[]; message: string }>;
+  trainedModels?(): Promise<{ compositionReady: boolean; poseTowerReady: boolean; message: string }>;
+  scoreComposition?(embedding: number[]): Promise<{ ok: boolean; score: number; message: string }>;
+  encodePoseTower?(features: number[]): Promise<{ ok: boolean; embedding: number[]; message: string }>;
+  projectScene?(embedding: number[]): Promise<{ ok: boolean; embedding: number[]; message: string }>;
   release(): Promise<boolean>;
   cleanupSnapshot?(imagePath: string): Promise<boolean>;
 }
@@ -137,6 +141,80 @@ export async function cleanupSnapshot(imagePath: string): Promise<void> {
     } catch {
       // 继续尝试通用文件删除。
     }
+  }
+}
+
+export async function loadTrainedModelStatus(): Promise<{
+  compositionReady: boolean;
+  poseTowerReady: boolean;
+  message: string;
+}> {
+  if (!nativeModule?.trainedModels) {
+    return {
+      compositionReady: false,
+      poseTowerReady: false,
+      message: '未找到自训练模型，继续使用现成模型',
+    };
+  }
+  try {
+    await prepareNativeVision();
+    const result = await nativeModule.trainedModels();
+    return {
+      compositionReady: Boolean(result.compositionReady),
+      poseTowerReady: Boolean(result.poseTowerReady),
+      message: result.message || '未找到自训练模型，继续使用现成模型',
+    };
+  } catch {
+    return {
+      compositionReady: false,
+      poseTowerReady: false,
+      message: '未找到自训练模型，继续使用现成模型',
+    };
+  }
+}
+
+export async function scoreCompositionNative(embedding: number[]): Promise<{
+  ok: boolean;
+  score: number;
+  message: string;
+}> {
+  if (!nativeModule?.scoreComposition) {
+    return { ok: false, score: 0, message: '构图打分头未加载' };
+  }
+  try {
+    return await nativeModule.scoreComposition(embedding);
+  } catch {
+    return { ok: false, score: 0, message: '构图打分失败' };
+  }
+}
+
+export async function encodePoseTowerNative(features: number[]): Promise<{
+  ok: boolean;
+  embedding: number[];
+  message: string;
+}> {
+  if (!nativeModule?.encodePoseTower) {
+    return { ok: false, embedding: [], message: '姿势塔未加载' };
+  }
+  try {
+    return await nativeModule.encodePoseTower(features);
+  } catch {
+    return { ok: false, embedding: [], message: '姿势编码失败' };
+  }
+}
+
+export async function projectSceneNative(embedding: number[]): Promise<{
+  ok: boolean;
+  embedding: number[];
+  message: string;
+}> {
+  if (!nativeModule?.projectScene) {
+    return { ok: embedding.length > 0, embedding, message: '' };
+  }
+  try {
+    return await nativeModule.projectScene(embedding);
+  } catch {
+    return { ok: false, embedding: [], message: '场景投影失败' };
   }
 }
 

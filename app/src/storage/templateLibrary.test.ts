@@ -34,6 +34,7 @@ describe('template library filters and prefs', () => {
       source: 'all',
       scene: 'all',
       framing: 'all',
+      mode: 'all',
       includeHidden: false,
     });
     assert.equal(visible[0]?.id, second.id);
@@ -48,6 +49,7 @@ describe('template library filters and prefs', () => {
       source: 'builtin',
       scene: 'cafe',
       framing: 'half',
+      mode: 'all',
       includeHidden: false,
     });
     assert.ok(cafeHalf.length >= 1);

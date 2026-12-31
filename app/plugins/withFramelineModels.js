@@ -6,6 +6,9 @@ const MODEL_FILES = [
   'pose_landmarker_full.task',
   'mobileclip_s0_vision.onnx',
   'mobileclip_s0_vision.mlmodel',
+  'composition_head.onnx',
+  'pose_tower.onnx',
+  'scene_proj.onnx',
 ];
 
 function copyIfPresent(srcDir, destDir) {

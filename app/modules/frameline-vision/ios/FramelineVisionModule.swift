@@ -28,6 +28,26 @@ public class FramelineVisionModule: Module {
       return self.encodeSceneInternal(imagePath)
     }
 
+    AsyncFunction("trainedModels") { () -> [String: Any] in
+      return [
+        "compositionReady": false,
+        "poseTowerReady": false,
+        "message": "未找到自训练模型，继续使用现成模型",
+      ]
+    }
+
+    AsyncFunction("scoreComposition") { (_ embedding: [Double]) -> [String: Any] in
+      return ["ok": false, "score": 0.0, "message": "构图打分头未加载"]
+    }
+
+    AsyncFunction("encodePoseTower") { (_ features: [Double]) -> [String: Any] in
+      return ["ok": false, "embedding": [], "message": "姿势塔未加载"]
+    }
+
+    AsyncFunction("projectScene") { (embedding: [Double]) -> [String: Any] in
+      return ["ok": !embedding.isEmpty, "embedding": embedding, "message": ""]
+    }
+
     AsyncFunction("cleanupSnapshot") { (imagePath: String) -> Bool in
       return self.cleanupSnapshotInternal(imagePath)
     }

@@ -31,12 +31,14 @@ import { usePortraitGuidance } from '../engine/usePortraitGuidance';
 import {
   DiagnosticsHud,
   LandscapeOverlay,
+  ImportFlow,
   PortraitHud,
   PortraitOverlay,
   ReviewConfigModal,
   ScoreRing,
   usePortraitHudState,
 } from '../overlay';
+import { thumbSourceFor } from '../storage/builtinTemplates';
 import {
   DEFAULT_REVIEW_CONFIG,
   loadReviewConfig,
@@ -176,7 +178,9 @@ export function CameraScreen() {
   const [reviewConfigOpen, setReviewConfigOpen] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const library = useTemplateLibrary();
-  const guidesEnabled = guideVisibility !== 'hidden';
+  const [importOpen, setImportOpen] = useState(false);
+  const [selectedLandscapeTemplateId, setSelectedLandscapeTemplateId] = useState<string | null>(null);
+  const guidesEnabled = guideVisibility !== 'hidden' && !importOpen;
   const overlayOpacity = overlayOpacityFor(guideVisibility);
   const overlaysVisible = guidesEnabled && !cleanPreviewHeld;
   const [libraryGranted, setLibraryGranted] = useState<boolean | null>(null);
@@ -218,6 +222,8 @@ export function CameraScreen() {
     appActive,
     currentZoom: displayZoom,
     tooDark: landscapeTooDark,
+    cameraRef,
+    cameraReady,
   });
   const portraitGuidance = usePortraitGuidance({
     mode,
@@ -231,6 +237,9 @@ export function CameraScreen() {
     templates: library.portraitTemplates,
   });
   const landscapeScene = routeLandscapeScene(mode, lockedSubject);
+  const selectedLandscapeTemplate =
+    library.landscapeTemplates.find((item) => item.id === selectedLandscapeTemplateId) ?? null;
+  const landscapeThumb = selectedLandscapeTemplate ? thumbSourceFor(selectedLandscapeTemplate) : null;
 
   const clearLongPressTimer = () => {
     if (longPressTimerRef.current) {
@@ -750,7 +759,7 @@ export function CameraScreen() {
         ref={cameraRef}
         style={StyleSheet.absoluteFill}
         device={device}
-        isActive={appActive}
+        isActive={appActive && !importOpen}
         outputs={[photoOutput]}
         zoom={nativeZoom}
         resizeMode="cover"
@@ -830,10 +839,33 @@ export function CameraScreen() {
             onHide={(id) => {
               void library.hideTemplate(id);
             }}
+            onImport={() => {
+              portraitHud.closePicker();
+              setImportOpen(true);
+            }}
+            onSelectLandscape={(id) => {
+              setSelectedLandscapeTemplateId(id);
+              setMode('landscape');
+              void saveCaptureMode('landscape');
+            }}
+            selectedLandscapeId={selectedLandscapeTemplateId}
           />
           ) : null}
         </>
-      ) : portraitHud.pickerOpen ? (
+      ) : (
+        <>
+          {selectedLandscapeTemplate && landscapeThumb && overlaysVisible ? (
+            <View pointerEvents="box-none" style={styles.landscapeRefAnchor}>
+              <Image source={landscapeThumb} style={styles.landscapeRefThumb} />
+              <Pressable
+                onPress={() => setSelectedLandscapeTemplateId(null)}
+                style={styles.landscapeRefClear}
+              >
+                <Text style={styles.landscapeRefClearText}>清除参考</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {portraitHud.pickerOpen ? (
         <PortraitHud
           template={portraitGuidance.template}
           templates={library.allTemplates}
@@ -851,6 +883,8 @@ export function CameraScreen() {
           onSelect={(id) => {
             setManualPortraitTemplateId(id);
             portraitGuidance.selectTemplate(id);
+            setMode('portrait');
+            void saveCaptureMode('portrait');
           }}
           onReRecommend={() => {
             setManualPortraitTemplateId(null);
@@ -862,8 +896,18 @@ export function CameraScreen() {
           onHide={(id) => {
             void library.hideTemplate(id);
           }}
+          onImport={() => {
+            portraitHud.closePicker();
+            setImportOpen(true);
+          }}
+          onSelectLandscape={(id) => {
+            setSelectedLandscapeTemplateId(id);
+          }}
+          selectedLandscapeId={selectedLandscapeTemplateId}
         />
-      ) : null}
+          ) : null}
+        </>
+      )}
       {focus ? (
         <FocusReticle
           focus={focus}
@@ -942,6 +986,15 @@ export function CameraScreen() {
             <Text style={styles.toolChipText}>模板</Text>
           </Pressable>
         ) : null}
+        <Pressable
+          onPress={() => {
+            portraitHud.closePicker();
+            setImportOpen(true);
+          }}
+          style={styles.toolChip}
+        >
+          <Text style={styles.toolChipText}>导入</Text>
+        </Pressable>
         {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
       </View>
     </View>
@@ -1066,6 +1119,14 @@ export function CameraScreen() {
           });
         }}
       />
+      <ImportFlow
+        visible={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(summary) => {
+          void library.reload();
+          showBanner(summary);
+        }}
+      />
     </View>
   );
 }
@@ -1140,6 +1201,30 @@ function PermissionMessage({
 }
 
 const styles = StyleSheet.create({
+  landscapeRefAnchor: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+  },
+  landscapeRefThumb: {
+    width: 54,
+    height: 72,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(245,245,245,0.55)',
+  },
+  landscapeRefClear: {
+    marginTop: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  landscapeRefClearText: {
+    color: '#F5F5F5',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   root: {
     flex: 1,
     backgroundColor: '#000000',

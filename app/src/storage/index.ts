@@ -17,6 +17,7 @@ export {
   DEFAULT_TEMPLATE_FILTER,
   filterTemplates,
   mergeTemplatePacks,
+  visibleLandscapeTemplates,
   visiblePortraitTemplates,
   type TemplateFilter,
 } from './templateLibrary';

@@ -1,69 +1,43 @@
-# 定格线 App
+# 定格线 App · v1.0 开发与验证
 
-React Native（TypeScript）+ Expo Dev Client 移动端工程。日常在 Windows 上通过 USB 连接 Android 真机热调试；iOS 使用 Expo EAS Build 云端打包。
+React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 连接 Android 真机热调试，iOS 使用 Expo EAS Build 云端构建。全项目统一遵循[功能现状](../docs/OPTIMIZATION_PLAN.md#status)、[四阶段排期](../docs/OPTIMIZATION_PLAN.md#roadmap)与[真机验收清单](../docs/OPTIMIZATION_PLAN.md#release)。
 
-完整产品与技术方案见仓库根目录 [README](../README.md) 与 [docs/](../docs/)。
+## 当前实现与待办
 
-## 模块划分
+| 目录 | 当前已实现（`7453973`） | v1.0 剩余工作 |
+| --- | --- | --- |
+| [camera](src/camera/) | VisionCamera v5 预览、焦段、画幅、对焦曝光、拍照与写相册 | Phase 0～1：去掉挂载期相册弹窗；分离快门与后台保存队列、加 3s/10s 倒计时 |
+| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | Android MediaPipe + MobileCLIP + A/B 可选模型；iOS Apple Vision 映射 | Phase 1～2：内存帧通道、`lite` 实时姿态、清理 iOS 无效下载、接入预训练构图模型（GAIC/CACNet ONNX）并评估双端统一 ONNX |
+| [engine](src/engine/) | 人像两步引导、风景规则与滞回基础 | Phase 0～1：修滞回重叠与零关节卡死、合并统一采样器、智能模式分流、水平镜像坐标变换 |
+| [overlay](src/overlay/) | 水平线、虚线轮廓、模板选择、参考小图 | Phase 1：精简 3 层底栏、顶栏辅助线/倒计时、参考原图半透明叠影、轮廓低透明常驻与 Skia 双层描边 |
+| [storage](src/storage/) 与 [import](src/import/) | JSON 模板包、相册导入（多人选人/无人转风景）与偏好存储 | Phase 2：补齐 28 张模板景别、支持缺场景模型纯手动参考入库 |
+| [services](src/services/) | OpenAI 兼容接口按需单帧点评 | Phase 2：发送前确认单帧、取消隔离与 API Key 安全存储 |
+| [types](src/types/) | `TemplateSpec`、引导状态与 A/B 适配器类型 | Phase 1～2：扩展三模式意图、参考叠加状态与 `IFramingEvaluator` |
 
-与 [docs/TECH_DESIGN.md](../docs/TECH_DESIGN.md) 的五层架构对应：
+### 当前操作（基线 `7453973`）
 
-| 目录 | 职责 | 里程碑 |
-| :--- | :--- | :--- |
-| `src/camera/` | VisionCamera v5 预览、对焦、曝光、焦段、抽帧 | M1 |
-| `src/vision/` | MediaPipe / ONNX Runtime 推理，以及 `ICompositionScorer` / `IPoseRetriever` | M2–M3，v1.5 热替换 |
-| `src/engine/` | `IDLE → STEP1_FRAMING → STEP2_POSE → CLEAN_CAPTURE` 状态机与滞回 | M2–M3 |
-| `src/overlay/` | Skia 水平线、构图虚线、柔滑人形轮廓与方向箭头 | M2–M3 |
-| `src/storage/` | SQLite 模板库、512d 向量与内置资源加载 | M3 |
-| `src/services/` | P1 OpenAI 兼容协议按需深度点评 | v1 |
-| `src/types/` | `TemplateSpec`、`GuidanceStep`、`GuidanceState` 等共享类型 | 即日起可供 M1 引用 |
+- **相机**：支持设备可用的 `0.5× / 1× / 2× / 3×` 焦段与 `4:3 / 3:4 / 16:9 / 1:1` 画幅；支持点按对焦、拖动调曝光、长按锁 AE/AF、辅助线显隐切换，辅助层不写入系统相册照片。
+- **风景与人像**：风景提供水平线、三分/对称/黄金/引导线、主体点选与焦段建议；人像提供 28 张内置模板、自动推荐、先构图后姿势与裁切提醒（滞回与 `cafe-03` 零关节问题将在 Phase 0 修复）。
+- **导入**：从相册选图，合照可点选主角，无人照转为风景参考；也可加载[个人离线模板包](assets/templates/user/README.md)。
+- **点评与诊断**：长按顶部入口配置 OpenAI 兼容点评服务，点按发送单帧（Phase 2 补发送前确认）；长按顶部「定格线」可打开采样耗时与丢帧诊断条。
 
 ## 本地运行
 
 需要 Node.js 20+。原生相机能力必须使用 Dev Client，不能用 Expo Go。
 
-M1 已接入 VisionCamera v5：实时预览、0.5x / 1x / 2x / 3x 焦段、4:3 / 3:4 / 16:9 / 1:1 画幅、点按对焦、对焦框旁滑动调曝光、长按锁定 AE/AF、横竖屏布局，以及把干净原图保存到系统相册。辅助层可在「显示 / 调淡 / 隐藏」之间切换；先点按出现对焦框后，长按空白处可临时纯取景，长按对焦框附近仍锁定 AE/AF。
-
-M2 在「风景」模式加入 60Hz 水平虚线、点按锁定主体 / 纯大风光分流、三分 / 对称 / 黄金 / 引导四种构图，以及达标变绿、轻震、滞回淡出。角落有轻量构图得分；大场面或主体景别不合适时会给一句焦段建议。辅助线只画在预览层，不会写入原图。「人像」模式不显示这些风景引导。
-
-M3 在「人像」模式加入 28 个内置模板、按场景手动挑选、拍摄中智能推荐并锁定、左上角参考小图，以及先构图后姿势的两步虚线引导。自动推荐模式下，场景明显变化并持续约 1.5 秒后会重新匹配；手动选定的模板不会被自动覆盖，点「自动推荐」可回到自动模式。姿势识别使用 MediaPipe Pose Landmarker，场景匹配使用 MobileCLIP-S0。模型权重不入库：可先执行 `npm run fetch-models` 预下载，或在首次进入人像模式时由 App 下载并缓存到本地。模板页可按来源 / 场景 / 景别筛选，并收藏或屏蔽模板。膝盖、脚踝被裁到或头顶留白过少时，会给出一句大白话提醒。
-
-v1 还支持按需「深度点评」：点顶部「点评」会上传当前单帧，长按「点评」可填写 OpenAI 兼容接口的地址、密钥和模型。未配置密钥时只提示一句中文，不会上传。个人离线模板包可用 `python tools/sync_user_pack.py` 打进 App，或放到手机文档目录 `frameline-user-pack/`。这不是 v1.5 的 App 内相册导入。
-
-M4 针对连续拍摄做了发热与内存收敛：同一时刻只处理一帧，抽帧临时文件用完即删，切后台 / 隐藏辅助 / 切到「风景」时立即停掉人像推理和对应传感器。延迟升高时会自动拉长采样间隔，延迟回落后再恢复。长按顶部「定格线」可打开默认关闭的压测诊断条，查看姿势 / 场景耗时、当前采样间隔和丢帧数。
-
-```bash
-npm install
-npx expo run:android --device
-npx expo start --dev-client
-```
-
-Windows 上请先打开手机的开发者选项和 USB 调试，用 `adb devices` 确认设备在线。首次安装或原生依赖变更后需要重新执行 `npx expo run:android --device`。
-
-M2 新增了 `expo-sensors`、`expo-haptics` 和 `@shopify/react-native-skia`，属于原生依赖。如果手机上已经装过 M1 Dev Client，需要重新执行 `npm install` 和 `npx expo run:android --device`，不能只靠 JS 热更新。
-
-M3 新增本地原生模块 `frameline-vision`（MediaPipe + ONNX Runtime 预编译 AAR）。从 M2 升级时必须重新执行：
-
 ```bat
 cd /d D:\frameline\app
+adb devices
 npm install
 npm run fetch-models
 npx expo run:android --device
 ```
 
-M4 改了 `frameline-vision` 的 Android / iOS 原生代码，以及抽帧清理逻辑。从 M3 升级时同样必须重新编译安装 Dev Client，不能只靠 JS 热更新：
+仅改 TypeScript / JavaScript 时，在 `app/` 下运行 `npx expo start --dev-client` 即可热更新；修改 `frameline-vision`、Skia、传感器或相册相关原生依赖需重新编译 Dev Client。
 
-```bat
-cd /d D:\frameline\app
-git pull
-npm install
-npm run fetch-models
-npx expo run:android --device
-```
+**可选 A/B 对照模型**：可将 `composition_head.onnx` 或配套的 `pose_tower.onnx`、`scene_proj.onnx` 放进 Android 的 `files/frameline-trained/` 或 `Android/data/com.frameline.app/files/frameline-trained/`（或打包至 `app/assets/models/`）。所有来源都缺失时自动回退规则评分与 MobileCLIP 检索。详见[训练说明](../tools/training/README.md)。
 
-`fetch-models` 会把 `pose_landmarker_full.task` 与 `mobileclip_s0_vision.onnx` 下载到 `assets/models/`，这两个文件不会提交到 Git。若跳过这一步，首次进入「人像」模式时 App 会尝试联网下载并缓存；下载失败时仍可手动选模板拍照，取景框只显示短中文状态，不会弹出原生堆栈。
-
-类型检查与构图 / 滞回 / 采样单测：
+类型检查与单元测试：
 
 ```bash
 npm run typecheck
@@ -72,28 +46,12 @@ npm test
 
 ## Android 连续拍摄压测（Windows）
 
-目标：人像模式连续取景 10~15 分钟，预览不冻住，手机不明显烫手卡顿。切后台、点「隐藏辅助」、切到「风景」后，人像推理应马上停住。
+Phase 3 验收要求在 Android 真机完成 30 分钟连续取景与间歇拍照压测（日常开发可先做 10～15 分钟冒烟），确认预览不冻住、切后台/隐藏辅助后推理立即停止：
 
-1. 用 USB 连接已安装本版本 Dev Client 的 Android 真机，确认在线：
-
-```bat
-adb devices
-```
-
-2. 如刚改过原生代码，先重新安装：
-
-```bat
-cd /d D:\frameline\app
-npx expo run:android --device
-```
-
-3. 启动开发服务后，在手机上打开「人像」模式，长按顶部「定格线」打开压测诊断条。正常情况下姿势耗时大约几十毫秒，采样间隔会在延迟升高时变大。
-
-```bat
-npx expo start --dev-client
-```
-
-4. 连续拍摄 10~15 分钟，期间可穿插拍照、隐藏辅助、切风景、切后台再回来。另开一个命令行窗口记录内存和温度：
+1. 连接 USB 调试真机：`adb devices`
+2. 原生改动后先重编安装：`cd /d D:\frameline\app && npx expo run:android --device`
+3. 启动服务 `npx expo start --dev-client`，打开长按顶部「定格线」显示的诊断条。
+4. 另开命令行定期采集内存与温度（建议 0 / 5 / 10 / 15 / 30 分钟）：
 
 ```bat
 adb shell dumpsys meminfo com.frameline.app
@@ -101,21 +59,13 @@ adb shell dumpsys thermalservice
 adb shell dumpsys battery
 ```
 
-建议开始、第 5 分钟、第 10 分钟、第 15 分钟各记一次。`meminfo` 里的 `TOTAL PSS` 不应持续攀升；`thermalservice` / `battery` 温度可以升高，但不应出现明显降频卡死或预览停住。压测结束后再执行一次：
+记录 `TOTAL PSS` 是否稳定、温升是否触发合理降频、快门响应及 T01～T08 走查结果（见[真机验收清单](../docs/OPTIMIZATION_PLAN.md#mobile-tests)）。
 
-```bat
-adb shell dumpsys meminfo com.frameline.app
-```
+## iOS（EAS Build 云端构建）
 
-若只改了 TypeScript、没有改 `modules/frameline-vision` 或其它原生依赖，已安装的 M4 Dev Client 可以只跑 `npx expo start --dev-client`。本次 M4 含原生变更，必须重新执行 `npx expo run:android --device`。
+Windows 无法本地编译 iOS，通过 Expo EAS Build 云端打预览包并在主力 iPhone 上尽早冒烟验证（Phase 1 起执行，不拖到发布前）：
 
-## iOS
-
-Windows 无法本地编译 iOS，需要 Apple Developer 账号，并通过 EAS Build 云端打包。当前仓库的 iOS 姿态识别走 Apple Vision，输出与模板一致的 33 点归一化坐标。场景向量优先加载 Core ML 版 MobileCLIP；若安装包里没有该模型，会降级为手动选模板，保证工程能干净通过 CocoaPods / EAS，而不会去拉已经失效的 ONNX Runtime iOS Pod 下载地址。
-
-本 Linux 开发环境没有 Xcode，因此不能在这里完成 iOS 编译或真机安装。请在 Windows 上提交 EAS 云构建，再用生成的安装包验证。
-
-### 1. 登录并注册 iPhone
+### 1. 登录并登记测试 iPhone
 
 ```bat
 cd /d D:\frameline\app
@@ -123,39 +73,16 @@ npx eas-cli login
 npx eas-cli device:create
 ```
 
-按提示用 iPhone 打开注册链接，把这台设备加入 Ad Hoc 名单。`preview` 配置走内部发行（Ad Hoc），只有登记过的设备能安装。
-
-### 2. 打可直接装到 iPhone 的预览包
-
-这是 Windows 上把 App 装进主力 iPhone 的推荐路径，不需要开发服务：
+### 2. 构建并安装预览包
 
 ```bat
 npx eas-cli build --platform ios --profile preview
 ```
 
-构建完成后，用 iPhone 打开 Expo 提供的安装链接即可。若提示未登记设备，先重新执行 `npx eas-cli device:create`。
+开发联调包使用 `--profile development`（配合 `npx expo start --dev-client`）；正式包使用 `--profile production`。
 
-### 3. 开发包与模拟器
+### 3. iOS 重点确认事项
 
-真机开发包（需要电脑跑 Metro）：
-
-```bat
-npx eas-cli build --platform ios --profile development
-```
-
-安装后用 `npx expo start --dev-client` 连接同一局域网或隧道。
-
-如果以后在 macOS 上调试模拟器：
-
-```bat
-npx eas-cli build --platform ios --profile development-simulator
-```
-
-正式上架包使用 `--profile production`。`eas.json` 里 `development` / `preview` 的 Android 产物是 APK，`production` 为 AAB。
-
-### 4. iOS 仍需真机确认的事项
-
-- EAS 云构建能否完成 CocoaPods 安装与签名。
-- iPhone 上 Apple Vision 是否稳定给出 33 点，两步人像引导是否可用。
-- 没有 Core ML 场景模型时，手动选模板、构图引导和干净原图保存是否正常。
-- 切后台、隐藏辅助、切到风景后，诊断条是否显示识别已暂停。
+- CocoaPods、Nitro Modules 与原生依赖能否顺利云端编译并安装。
+- Apple Vision 映射后的 33 点（含近似点标注）与人像/风景引导、参考叠影、干净保存是否正常。
+- Phase 1 清理无效 `.task`/`.onnx` 下载后的模型状态提示，以及 Phase 2 对 `onnxruntime-objc`（CoreML EP）双端统一推理的兼容性实测。

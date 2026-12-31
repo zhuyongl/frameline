@@ -1,8 +1,12 @@
-# 定格线离线建库工具
+# 定格线 · v1.0 离线建库工具
 
-v1 用本目录的 Python 脚本，把 Unsplash / Pexels 免费样片或个人收藏照片处理成 App 可导入的模板包。实时引导仍全部在手机端完成，这里只做离线预处理。
+**已实现**。本目录的 Python 脚本把获准使用的照片处理为 App 参考模板。个人离线包和手机相册导入均可使用。前者适合批量处理，后者在手机上选图和指定人物。两种来源有独立的文件目录，详见[个人模板包说明](../app/assets/templates/user/README.md)。
 
-生成的 JSON 字段对齐 `app/src/types/template.ts` 里的 `TemplateSpec`，M3 人像模式可直接加载：
+**v1.0 & v1.5+ 规划**。v1.0 Phase 2 优先在手机端支持缺少场景模型时也能保留纯手动参考（配合原图叠影），并补齐 28 张内置模板的远景/特写分布。自训模型的数据清单、分组划分与候选框微调属于 v1.5+ 进阶研究线，模板包不自动进入训练集。详见[精简开发计划](../docs/OPTIMIZATION_PLAN.md#roadmap)、[进阶模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
+
+## 输出与使用范围
+
+生成的 JSON 对齐 [TemplateSpec](../app/src/types/template.ts)。下面列出完整导出时的文件，App 加载需要 JSON 与缩略图。SQLite 用于离线交换。
 
 - `templates.json`：模板数组，含 33 关键点、柔滑 SVG 轮廓、512d 场景向量、构图参数
 - `thumbs/`：左上角悬浮参考小图
@@ -72,7 +76,7 @@ python -m pytest tests
 python sync_user_pack.py --input D:\frameline-user-pack
 ```
 
-也可以把整个模板包放到手机文档目录 `frameline-user-pack/`，下次打开定格线时加载。这不是 App 内相册导入。
+也可以把整个模板包放到手机文档目录 `frameline-user-pack/`，下次打开定格线时加载。手机相册导入不需要运行此脚本。
 
 生成后查看：
 
@@ -135,13 +139,13 @@ python build_templates.py --input raw_photos --output ../app/assets/templates --
 | `--no-download-models` | 禁止自动下载；模型缺失则失败 |
 | `--dry-run` | 只列出将处理的图片，不写库 |
 
-## 流水线阶段
+## 建库处理步骤
 
 1. **加载图片**：扫描输入目录，按 EXIF 方向校正后读入 RGB。
 2. **检测人数并分流**：MediaPipe Tasks `PoseLandmarker`，`num_poses > 1`。`0` 人走风景构图参考或跳过；`1` 人走完整人像模板；`>1` 人按策略锁定主人物，并写出检测报告。
 3. **提取 33 关键点并平滑虚线轮廓**：输出归一化关键点；分割掩码经轮廓提取、多边形近似与 Chaikin 平滑后写成 SVG path。同时推断景别、头顶留白、推荐焦段和坐/站。
 4. **提取 512d MobileCLIP-S0 向量**：ONNX Runtime 跑图像编码器，按官方预处理缩放/中心裁剪到 256，L2 归一化后写入 `bgEmbedding`。
-5. **写出模板包**：JSON 使用 `TemplateSpec` 驼峰字段，便于 M3 直接加载。
+5. **写出模板包**：JSON 使用 `TemplateSpec` 驼峰字段，供手机模板库直接加载。
 
 ## 测试
 

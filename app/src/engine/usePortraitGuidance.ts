@@ -4,8 +4,9 @@ import type { CameraRef } from 'react-native-vision-camera';
 
 import { useHorizon } from '../camera/useHorizon';
 import type { LockedSubjectPoint } from '../camera/types';
-import type { CaptureMode, PoseRetrievalHit, TemplateSpec } from '../types';
-import { ScenePoseRetriever } from '../vision/poseRetriever';
+import type { CaptureMode, IPoseRetriever, PoseRetrievalHit, TemplateSpec } from '../types';
+import { resolvePoseRetriever } from '../vision/trainedPoseRetriever';
+import { loadTrainedModelStatus, encodePoseTowerNative, projectSceneNative } from '../vision/nativeVision';
 import {
   INITIAL_SCENE_CHANGE_STATE,
   SCENE_SAMPLE_MS,
@@ -109,7 +110,37 @@ export function usePortraitGuidance({
   reRecommend: () => void;
 } {
   const enabled = shouldRunPortraitVision({ mode, guidesEnabled, appActive });
-  const retriever = useMemo(() => new ScenePoseRetriever(templates), [templates]);
+  const [retriever, setRetriever] = useState<IPoseRetriever>(() =>
+    resolvePoseRetriever({ templates, trainedReady: false, native: null }),
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setRetriever(resolvePoseRetriever({ templates, trainedReady: false, native: null }));
+      return;
+    }
+    let cancelled = false;
+    void loadTrainedModelStatus().then((status) => {
+      if (cancelled) {
+        return;
+      }
+      setRetriever(
+        resolvePoseRetriever({
+          templates,
+          trainedReady: status.poseTowerReady,
+          native: status.poseTowerReady
+            ? {
+                encodePoseTower: encodePoseTowerNative,
+                projectScene: projectSceneNative,
+              }
+            : null,
+        }),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, templates]);
   const templateById = useMemo(() => {
     const map = new Map<string, TemplateSpec>();
     for (const template of templates) {

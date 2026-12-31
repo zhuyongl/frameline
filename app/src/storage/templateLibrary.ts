@@ -1,4 +1,4 @@
-import type { FramingKind, TemplateSource, TemplateSpec } from '../types';
+import type { CaptureMode, FramingKind, TemplateSource, TemplateSpec } from '../types';
 import { sceneIdFromTags, type PortraitSceneId } from './scenes';
 import type { TemplatePrefs } from './templatePrefs';
 
@@ -6,6 +6,7 @@ export interface TemplateFilter {
   source: TemplateSource | 'all';
   scene: PortraitSceneId | 'all';
   framing: FramingKind | 'all';
+  mode: CaptureMode | 'all';
   includeHidden: boolean;
 }
 
@@ -13,6 +14,7 @@ export const DEFAULT_TEMPLATE_FILTER: TemplateFilter = {
   source: 'all',
   scene: 'all',
   framing: 'all',
+  mode: 'all',
   includeHidden: false,
 };
 
@@ -47,6 +49,7 @@ export function filterTemplates(templates: TemplateSpec[], filter: TemplateFilte
       filter.scene === 'all' ? true : sceneIdFromTags(template.tags, template.id) === filter.scene,
     )
     .filter((template) => (filter.framing === 'all' ? true : template.framing === filter.framing))
+    .filter((template) => (filter.mode === 'all' ? true : template.mode === filter.mode))
     .sort((left, right) => Number(right.isPinned) - Number(left.isPinned));
 }
 
@@ -54,4 +57,8 @@ export function visiblePortraitTemplates(templates: TemplateSpec[]): TemplateSpe
   return templates.filter(
     (template) => template.mode === 'portrait' && template.poseSpec && !template.isHidden,
   );
+}
+
+export function visibleLandscapeTemplates(templates: TemplateSpec[]): TemplateSpec[] {
+  return templates.filter((template) => template.mode === 'landscape' && !template.isHidden);
 }

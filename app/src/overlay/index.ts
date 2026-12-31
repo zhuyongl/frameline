@@ -8,5 +8,6 @@ export { PortraitHud, usePortraitHudState } from './PortraitHud';
 export { DiagnosticsHud } from './DiagnosticsHud';
 export { ScoreRing } from './ScoreRing';
 export { ReviewConfigModal } from './ReviewConfigModal';
+export { ImportFlow } from './ImportFlow';
 
 export const OVERLAY_MODULE = 'overlay' as const;

@@ -44,6 +44,9 @@ export function PortraitHud({
   onReRecommend,
   onPin,
   onHide,
+  onImport,
+  onSelectLandscape,
+  selectedLandscapeId,
 }: {
   template: TemplateSpec | null;
   templates: TemplateSpec[];
@@ -62,25 +65,36 @@ export function PortraitHud({
   onReRecommend: () => void;
   onPin: (id: string) => void;
   onHide: (id: string) => void;
+  onImport?: () => void;
+  onSelectLandscape?: (id: string) => void;
+  selectedLandscapeId?: string | null;
 }) {
   const thumb = template ? thumbSourceFor(template) : null;
   const [filter, setFilter] = useState<TemplateFilter>(DEFAULT_TEMPLATE_FILTER);
   const visible = useMemo(
     () =>
       filterTemplates(
-        templates.filter((item) => item.mode === 'portrait' && item.poseSpec),
+        templates.filter(
+          (item) =>
+            (item.mode === 'portrait' && item.poseSpec) || item.mode === 'landscape',
+        ),
         filter,
       ),
     [filter, templates],
   );
   const grouped = useMemo(() => {
+    const portraits = visible.filter((item) => item.mode === 'portrait');
+    const landscapes = visible.filter((item) => item.mode === 'landscape');
     const groups = PORTRAIT_SCENES.map((scene) => ({
       ...scene,
-      items: visible.filter((item) => sceneIdFromTags(item.tags, item.id) === scene.id),
+      items: portraits.filter((item) => sceneIdFromTags(item.tags, item.id) === scene.id),
     })).filter((scene) => scene.items.length > 0);
     const known = new Set(PORTRAIT_SCENES.map((scene) => scene.id));
-    const other = visible.filter((item) => !known.has(sceneIdFromTags(item.tags, item.id)));
-    return other.length > 0 ? [...groups, { id: 'other', label: '其他', items: other }] : groups;
+    const other = portraits.filter((item) => !known.has(sceneIdFromTags(item.tags, item.id)));
+    const withOther = other.length > 0 ? [...groups, { id: 'other', label: '其他', items: other }] : groups;
+    return landscapes.length > 0
+      ? [...withOther, { id: 'landscape', label: '风景参考', items: landscapes }]
+      : withOther;
   }, [visible]);
 
   return (
@@ -133,12 +147,19 @@ export function PortraitHud({
         <View style={styles.pickerMask}>
           <View style={styles.pickerCard}>
             <View style={styles.pickerHeader}>
-              <Text style={styles.pickerTitle}>选择参考姿势</Text>
-              <Pressable onPress={onReRecommend}>
-                <Text style={styles.pickerLink}>
-                  {recommendMode === 'manual' ? '自动推荐' : '重新推荐'}
-                </Text>
-              </Pressable>
+              <Text style={styles.pickerTitle}>选择参考</Text>
+              <View style={styles.pickerHeaderActions}>
+                {onImport ? (
+                  <Pressable onPress={onImport}>
+                    <Text style={styles.pickerLink}>导入相册</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={onReRecommend}>
+                  <Text style={styles.pickerLink}>
+                    {recommendMode === 'manual' ? '自动推荐' : '重新推荐'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
               {(
@@ -157,6 +178,28 @@ export function PortraitHud({
                     style={[
                       styles.filterChipText,
                       filter.source === item.id && styles.filterChipTextSelected,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              ))}
+              {(
+                [
+                  { id: 'all', label: '全部类型' },
+                  { id: 'portrait', label: '人像' },
+                  { id: 'landscape', label: '风景' },
+                ] as const
+              ).map((item) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => setFilter((current) => ({ ...current, mode: item.id }))}
+                  style={[styles.filterChip, filter.mode === item.id && styles.filterChipSelected]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      filter.mode === item.id && styles.filterChipTextSelected,
                     ]}
                   >
                     {item.label}
@@ -231,12 +274,19 @@ export function PortraitHud({
                     <View style={styles.thumbGrid}>
                       {scene.items.map((item) => {
                         const source = thumbSourceFor(item);
-                        const selected = template?.id === item.id;
+                        const selected =
+                          item.mode === 'landscape'
+                            ? selectedLandscapeId === item.id
+                            : template?.id === item.id;
                         return (
                           <View key={item.id} style={styles.pickWrap}>
                             <Pressable
                               onPress={() => {
-                                onSelect(item.id);
+                                if (item.mode === 'landscape') {
+                                  onSelectLandscape?.(item.id);
+                                } else {
+                                  onSelect(item.id);
+                                }
                                 onClosePicker();
                               }}
                               style={[styles.pickItem, selected && styles.pickItemSelected]}
@@ -393,6 +443,11 @@ const styles = StyleSheet.create({
     color: '#F5F5F5',
     fontSize: 16,
     fontWeight: '600',
+  },
+  pickerHeaderActions: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'center',
   },
   pickerLink: {
     color: '#F2C14E',
