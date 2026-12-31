@@ -1,10 +1,12 @@
-# 定格线 v1.5 模型训练（Google Colab）
+# 定格线 v1.0 · A/B 对照实验（Google Colab）
 
-这里提供路线 A（构图美学打分头）和路线 B（场景 → 姿势双塔检索）的可运行训练代码。路线 C（VLM + LoRA）仍按 [docs/MODEL_TRAINING.md](../../docs/MODEL_TRAINING.md) 作为后续云端扩展，本目录不假装已经训过。
+**已实现**。本目录现有代码覆盖 A 构图打分与 B 场景到姿势双塔对照实验。v1.0 正式版采用「修复后的几何规则 + Phase 2 预训练轻量候选框构图模型（GAIC/CACNet ONNX）」，自训多任务路线 D 与蒸馏已拆至 v1.5+ 进阶研究线，详见 [进阶模型训练手册](../../docs/MODEL_TRAINING.md) 与[精简开发计划](../../docs/OPTIMIZATION_PLAN.md)。
 
-**没有把任何训练权重提交进仓库。** 如果手机里没有 `composition_head.onnx` / `pose_tower.onnx`，App 继续使用 v1 的规则构图分和 MobileCLIP 点积检索。
+**没有把任何训练权重提交进仓库。** 如果手机里没有 `composition_head.onnx` / `pose_tower.onnx`，App 继续使用规则构图分。场景编码器可用时采用 MobileCLIP 点积检索，否则保留手选模板。
 
-当前开发环境没有 Colab，也没有替你跑完真实数据集训练。下面步骤需要你自己在 Colab 执行。
+**待修复与进阶规划**。Phase 0 修正 A/B 的评分量纲、分组与独立评估泄漏；v1.5+ 再按需在 `tools/training/route_d/` 下建设候选框微调与可选蒸馏管线。已有 A/B 模型与候选框构图模型的图像输入不兼容，模型文件版本和 App 发布号分别记录。
+
+**使用限制**　下列命令用于复现已有实验。正式对照前先完成[阶段 0 的标签与切分审计](../../docs/OPTIMIZATION_PLAN.md#stage-0)。仅在允许外部处理的情况下将数据上传 Colab。
 
 ## 手机怎么加载
 
@@ -14,7 +16,7 @@
 2. 外部应用目录 `Android/data/com.frameline.app/files/frameline-trained/`
 3. 安装包里的 `assets/frameline-models/`（把文件放到电脑上的 `app/assets/models/` 后重新编译 Dev Client）
 
-`files/frameline-models/` 是 App 自己的工作副本，不要往这里放文件。替换 `frameline-trained/` 里的同名文件后，重新进入模式或重启 App 就会用新文件。从你放入的位置删掉文件后，App 会丢掉旧副本；如果安装包里也没有这份模型，就回到 v1。
+`files/frameline-models/` 是 App 自己的工作副本，不要往这里放文件。替换 `frameline-trained/` 里的同名文件后，重新进入模式或重启 App 就会用新文件。从你放入的位置删掉文件后，App 重新检查其他来源。所有来源都缺失时，清理工作副本并恢复默认评分或检索路径。
 
 需要的文件名：
 
@@ -22,9 +24,9 @@
 | :--- | :--- |
 | `composition_head.onnx` | 路线 A，替换构图得分 |
 | `pose_tower.onnx` | 路线 B，姿势塔 |
-| `scene_proj.onnx` | 路线 B，场景投影；缺省时直接使用 MobileCLIP 512d 向量 |
+| `scene_proj.onnx` | 路线 B 的场景投影。当前训练会联合学习两塔，导出后应同时安装同批次的两份文件 |
 
-iOS 当前仍走 v1 回退，因为安装包没有接 ONNX Runtime。iOS 打包不在本次范围。
+iOS 当前没有接入这套 ONNX 加载路径。保留 Apple Vision，按 Core ML 场景资源可用性使用场景检索或手选模板。iOS 构建与真机检查见 [App 说明](../../app/README.md)。
 
 ## Colab 准备
 
@@ -44,10 +46,10 @@ iOS 当前仍走 v1 回退，因为安装包没有接 ONNX Runtime。iOS 打包�
 
 ## 路线 A：构图美学打分头
 
-目标：在已有 MobileCLIP-S0 512d 向量上训练 MLP 头，损失为 Smooth L1 + 成对排序。Colab T4 大约 20~40 分钟，前提是你已经准备好带分数的样本。
+当前脚本在 MobileCLIP-S0 的 512 维向量上训练 MLP。真实样本分支使用 Smooth L1，成对排序目前只在演示分支中启用。
 
 1. 下载 CADB 或自备打分照片，放到例如 `/content/cadb/images`。
-2. 准备 CSV，至少包含 `filename,score`。
+2. 准备 `filename,score` 两列，提前按整个数据集的范围统一为 0～1。逐项核对文件名唯一且无漏标。现有编码脚本可能将 1～5 分制的最低分视为满分，并给缺失项填 0.7。
 3. 编码向量：
 
 ```bash
@@ -79,7 +81,7 @@ python -m training.route_a.train --demo --epochs 2 --output /tmp/route_a
 
 ## 路线 B：场景 → 姿势双塔检索
 
-目标：左塔投影背景向量，右塔编码 33 点姿势，InfoNCE 拉近配对样本。建议准备 50~500 张个人收藏人像照。
+当前提取脚本编码整张照片，尚未移除人物。左塔投影场景向量，右塔编码 33 点姿势，使用单正样本 InfoNCE。建议先验证场景检索与重排能否满足需求。
 
 ```bash
 python tools/training/route_b/extract_pairs.py --input /content/my_portraits --output /content/pairs.json
@@ -98,7 +100,7 @@ cd tools
 python -m training.route_b.train --demo --epochs 2 --output /tmp/route_b
 ```
 
-关注指标：Recall@3。演示样本的 Recall 同样不能当成真实检索效果。
+当前 Recall@3 在训练样本上计算，仅用于检查拟合。真实效果需要分组留出和多答案标注，见[检索评估方案](../../docs/MODEL_TRAINING.md#baselines)。
 
 ## 本地单测
 
