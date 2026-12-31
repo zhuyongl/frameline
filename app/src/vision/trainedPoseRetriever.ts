@@ -62,7 +62,7 @@ export class TwoTowerPoseRetriever implements IPoseRetriever {
       const queryVec = Float32Array.from(projected.embedding);
       const hits: PoseRetrievalHit[] = [];
       for (const template of this.templates) {
-        if (template.mode !== 'portrait' || !template.poseSpec || template.isHidden) {
+        if (template.mode !== 'portrait' || !template.poseSpec || template.isHidden || template.embeddingPending || !template.bgEmbedding) {
           continue;
         }
         const poseVec = await this.poseEmbedding(template);

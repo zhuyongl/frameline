@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Alert,
   Image,
   Modal,
   Pressable,
@@ -45,8 +46,10 @@ export function PortraitHud({
   onPin,
   onHide,
   onImport,
+  onDelete,
   onSelectLandscape,
   selectedLandscapeId,
+  showFloatingThumb = true,
 }: {
   template: TemplateSpec | null;
   templates: TemplateSpec[];
@@ -66,8 +69,10 @@ export function PortraitHud({
   onPin: (id: string) => void;
   onHide: (id: string) => void;
   onImport?: () => void;
+  onDelete?: (id: string) => void;
   onSelectLandscape?: (id: string) => void;
   selectedLandscapeId?: string | null;
+  showFloatingThumb?: boolean;
 }) {
   const thumb = template ? thumbSourceFor(template) : null;
   const [filter, setFilter] = useState<TemplateFilter>(DEFAULT_TEMPLATE_FILTER);
@@ -99,42 +104,44 @@ export function PortraitHud({
 
   return (
     <>
-      <View pointerEvents="box-none" style={styles.thumbAnchor}>
-        {collapsed ? (
-          <Pressable onPress={onToggleCollapsed} style={styles.collapsedChip}>
-            <Text style={styles.collapsedText}>参考</Text>
-          </Pressable>
-        ) : (
-          <View>
-            <Pressable onPress={onInspect} onLongPress={onToggleCollapsed}>
-              {thumb ? (
-                <Image source={thumb} style={styles.thumb} />
-              ) : (
-                <View style={[styles.thumb, styles.thumbEmpty]} />
-              )}
+      {showFloatingThumb ? (
+        <View pointerEvents="box-none" style={styles.thumbAnchor}>
+          {collapsed ? (
+            <Pressable onPress={onToggleCollapsed} style={styles.collapsedChip}>
+              <Text style={styles.collapsedText}>参考</Text>
             </Pressable>
-            <View style={styles.thumbActions}>
-              <Text style={styles.modeChip}>{recommendMode === 'manual' ? '手动' : '自动'}</Text>
-              <Pressable onPress={onCycle} style={styles.miniChip}>
-                <Text style={styles.miniChipText}>换一个</Text>
+          ) : (
+            <View>
+              <Pressable onPress={onInspect} onLongPress={onToggleCollapsed}>
+                {thumb ? (
+                  <Image source={thumb} style={styles.thumb} />
+                ) : (
+                  <View style={[styles.thumb, styles.thumbEmpty]} />
+                )}
               </Pressable>
-              <Pressable onPress={onOpenPicker} style={styles.miniChip}>
-                <Text style={styles.miniChipText}>模板</Text>
-              </Pressable>
-              {recommendMode === 'manual' ? (
-                <Pressable onPress={onReRecommend} style={styles.miniChip}>
-                  <Text style={styles.miniChipText}>自动推荐</Text>
+              <View style={styles.thumbActions}>
+                <Text style={styles.modeChip}>{recommendMode === 'manual' ? '手动' : '自动'}</Text>
+                <Pressable onPress={onCycle} style={styles.miniChip}>
+                  <Text style={styles.miniChipText}>换一个</Text>
                 </Pressable>
+                <Pressable onPress={onOpenPicker} style={styles.miniChip}>
+                  <Text style={styles.miniChipText}>模板</Text>
+                </Pressable>
+                {recommendMode === 'manual' ? (
+                  <Pressable onPress={onReRecommend} style={styles.miniChip}>
+                    <Text style={styles.miniChipText}>自动推荐</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {sceneToast ? (
+                <View style={styles.toast}>
+                  <Text style={styles.toastText}>{sceneToast}</Text>
+                </View>
               ) : null}
             </View>
-            {sceneToast ? (
-              <View style={styles.toast}>
-                <Text style={styles.toastText}>{sceneToast}</Text>
-              </View>
-            ) : null}
-          </View>
-        )}
-      </View>
+          )}
+        </View>
+      ) : null}
 
       <Modal visible={inspecting} transparent animationType="fade" onRequestClose={onCloseInspect}>
         <Pressable style={styles.inspectMask} onPress={onCloseInspect}>
@@ -308,6 +315,26 @@ export function PortraitHud({
                                   {item.isHidden ? '取消屏蔽' : '屏蔽'}
                                 </Text>
                               </Pressable>
+                              {item.source === 'user' && onDelete ? (
+                                <Pressable
+                                  onPress={() => {
+                                    Alert.alert(
+                                      '删除参考图',
+                                      '将同时清理本地参考副本与缩略图，确定删除吗？',
+                                      [
+                                        { text: '取消', style: 'cancel' },
+                                        {
+                                          text: '删除',
+                                          style: 'destructive',
+                                          onPress: () => onDelete(item.id),
+                                        },
+                                      ],
+                                    );
+                                  }}
+                                >
+                                  <Text style={styles.pickDeleteText}>删除</Text>
+                                </Pressable>
+                              ) : null}
                             </View>
                           </View>
                         );
@@ -517,6 +544,10 @@ const styles = StyleSheet.create({
   },
   pickActionText: {
     color: '#C8C8C8',
+    fontSize: 11,
+  },
+  pickDeleteText: {
+    color: '#E07A7A',
     fontSize: 11,
   },
   closePicker: {

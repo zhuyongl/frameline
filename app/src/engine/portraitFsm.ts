@@ -39,6 +39,8 @@ export interface PortraitFsmInput {
   pitchDeg?: number;
   tooDark?: boolean;
   headIntrusion?: boolean;
+  /** 用户在 Step 2 主动点选“跳过姿势”，仅按构图落点引导并在构图达标后进入干净取景。 */
+  skipPose?: boolean;
 }
 
 export interface PortraitFsmOutput {
@@ -113,7 +115,7 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     // 晃动期间不累积姿势达标、不可测或重新引导的等待时间。
     next = { ...next, pendingSince: null };
   } else if (next.phase === 'clean') {
-    if (framingLost || poseLost) {
+    if (framingLost || (!input.skipPose && poseLost)) {
       const pendingSince = next.pendingSince ?? input.now;
       if (input.now - pendingSince >= REALIGN_HOLD_MS) {
         next = {
@@ -132,7 +134,7 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     next = { phase: 'step1', pendingSince: null, alignedAt: null };
   } else if (next.phase === 'step1_aligned') {
     if (next.alignedAt != null && input.now - next.alignedAt >= ALIGN_FLASH_MS) {
-      if (step2.templateGroups === 0) {
+      if (step2.templateGroups === 0 || input.skipPose) {
         next = { phase: 'clean', pendingSince: null, alignedAt: next.alignedAt };
       } else {
         next = startPose(step2, input.now);
@@ -144,6 +146,8 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     } else if (next.alignedAt != null && input.now - next.alignedAt >= ALIGN_FLASH_MS) {
       next = { phase: 'clean', pendingSince: null, alignedAt: next.alignedAt };
     }
+  } else if (input.skipPose) {
+    next = { phase: 'clean', pendingSince: null, alignedAt: null };
   } else if (step2.comparedGroups === 0) {
     // 单独计时，短暂遮挡不能继承之前的姿势对齐时间。
     const since = next.phase === 'pose_unavailable' ? next.pendingSince ?? input.now : input.now;

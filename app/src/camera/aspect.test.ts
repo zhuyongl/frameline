@@ -5,6 +5,7 @@ import {
   cropRectForAspect,
   photoResolutionFor,
   previewAspectValue,
+  suggestAspectRatioForReference,
 } from './aspect';
 
 describe('camera aspect ratios', () => {
@@ -32,5 +33,15 @@ describe('camera aspect ratios', () => {
     assert.equal(crop?.height, 3000);
     assert.equal(crop?.originX, 500);
     assert.equal(cropRectForAspect(3000, 4000, 3 / 4), null);
+  });
+
+  it('suggests the closest camera aspect ratio only when a reference noticeably differs', () => {
+    assert.equal(suggestAspectRatioForReference(undefined, undefined, '3:4', false), null);
+    assert.equal(suggestAspectRatioForReference(0, 1000, '3:4', false), null);
+    assert.equal(suggestAspectRatioForReference(900, 1200, '3:4', false), null);
+    assert.equal(suggestAspectRatioForReference(1000, 1000, '3:4', false), '1:1');
+    assert.equal(suggestAspectRatioForReference(1200, 900, '3:4', false), '4:3');
+    assert.equal(suggestAspectRatioForReference(720, 1280, '3:4', false), '16:9');
+    assert.equal(suggestAspectRatioForReference(1280, 720, '4:3', true), '16:9');
   });
 });

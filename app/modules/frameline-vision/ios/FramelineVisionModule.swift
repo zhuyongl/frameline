@@ -69,27 +69,16 @@ public class FramelineVisionModule: Module {
     let modelsDir = modelsDirectory()
     try? FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
 
-    copyBundleModelIfPresent(POSE_FILENAME, to: modelsDir.appendingPathComponent(POSE_FILENAME))
     copyBundleModelIfPresent(CLIP_COREML_FILENAME, to: modelsDir.appendingPathComponent(CLIP_COREML_FILENAME))
-    copyBundleModelIfPresent(CLIP_FILENAME, to: modelsDir.appendingPathComponent(CLIP_FILENAME))
 
-    let poseFile = modelsDir.appendingPathComponent(POSE_FILENAME)
     let clipCoreML = modelsDir.appendingPathComponent(CLIP_COREML_FILENAME)
-    let clipOnnx = modelsDir.appendingPathComponent(CLIP_FILENAME)
 
-    if !fileReady(poseFile) {
-      lastMessage = "正在准备姿势识别…"
-      downloadFirst(POSE_URLS, to: poseFile)
-    }
     if !fileReady(clipCoreML) {
       lastMessage = "正在准备场景匹配…"
       downloadFirst(CLIP_COREML_URLS, to: clipCoreML)
     }
-    if !fileReady(clipOnnx) {
-      downloadFirst(CLIP_URLS, to: clipOnnx)
-    }
 
-    // Apple Vision 自带人体姿态，不依赖 MediaPipe 权重；权重仅作离线缓存兼容。
+    // Apple Vision 自带人体姿态，不依赖 MediaPipe 权重，也不下载 Android 版 ONNX。
     poseReady = true
     sceneReady = loadSceneModel(clipCoreML)
     lastMessage = {
@@ -262,15 +251,7 @@ public class FramelineVisionModule: Module {
   }
 }
 
-private let POSE_FILENAME = "pose_landmarker_full.task"
-private let CLIP_FILENAME = "mobileclip_s0_vision.onnx"
 private let CLIP_COREML_FILENAME = "mobileclip_s0_vision.mlmodel"
-private let POSE_URLS = [
-  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
-]
-private let CLIP_URLS = [
-  "https://huggingface.co/Xenova/mobileclip_s0/resolve/main/onnx/vision_model.onnx",
-]
 private let CLIP_COREML_URLS: [String] = []
 
 private func poseFailure(_ message: String) -> [String: Any] {
@@ -309,6 +290,7 @@ private func copyBundleModelIfPresent(_ name: String, to dest: URL) {
     return
   }
   let candidates = [
+    Bundle.main.url(forResource: name, withExtension: "bin"),
     Bundle.main.url(forResource: name, withExtension: nil),
     Bundle.main.url(forResource: (name as NSString).deletingPathExtension, withExtension: (name as NSString).pathExtension),
     Bundle.main.bundleURL.appendingPathComponent("frameline-models").appendingPathComponent(name),

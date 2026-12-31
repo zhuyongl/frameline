@@ -21,7 +21,9 @@ export function rankTemplatesByScene(
   topK: number,
 ): Array<{ template: TemplateSpec; score: number }> {
   const scored = templates
-    .filter((item) => item.mode === 'portrait' && item.poseSpec && !item.isHidden)
+    .filter((item): item is TemplateSpec & { bgEmbedding: Float32Array } =>
+      item.mode === 'portrait' && !!item.poseSpec && !item.isHidden &&
+      !item.embeddingPending && !!item.bgEmbedding)
     .map((template) => ({
       template,
       score: dotProduct(sceneEmbedding, template.bgEmbedding),

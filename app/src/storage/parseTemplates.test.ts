@@ -4,7 +4,9 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { parseTemplateBundle } from './parseTemplates';
+import { parseTemplateBundle, parseTemplateSpec } from './parseTemplates';
+import { buildLandscapeTemplate, serializeTemplateSpec } from '../import/buildTemplate';
+import { rankTemplatesByScene } from '../vision/poseRetriever';
 import { sceneIdFromTags } from './scenes';
 
 const templatesPath = join(
@@ -19,11 +21,36 @@ describe('builtin portrait templates', () => {
     assert.equal(templates.length, 28);
     for (const template of templates) {
       assert.equal(template.mode, 'portrait');
-      assert.equal(template.bgEmbedding.length, 512);
+      assert.equal(template.bgEmbedding?.length, 512);
       assert.equal(template.poseSpec?.keypoints.length, 33);
       assert.ok(template.poseSpec?.contourSvgPath.startsWith('M '));
       assert.match(template.thumbUri, /^thumbs\/.+\.jpg$/);
     }
+  });
+
+  it('round-trips manual references without inventing a scene vector', () => {
+    const photo = buildLandscapeTemplate({
+      id: 'import-42', thumbUri: 'thumbs/42.jpg', overlayUri: 'overlays/42.jpg', embedding: null,
+    });
+    const record = serializeTemplateSpec(photo);
+    assert.equal('bgEmbedding' in record, false);
+    const loaded = parseTemplateSpec(JSON.parse(JSON.stringify(record)));
+    assert.equal(loaded.embeddingPending, true);
+    assert.equal(loaded.bgEmbedding, null);
+    assert.equal(loaded.overlayUri, 'overlays/42.jpg');
+    assert.throws(() => parseTemplateSpec({ ...record, source: 'builtin' }));
+    assert.throws(() => parseTemplateSpec({ ...record, embeddingPending: false }));
+    assert.throws(() => parseTemplateSpec({ ...record, bgEmbedding: [1] }));
+  });
+
+  it('excludes manually imported portraits from scene ranking', () => {
+    const template = templates[0]!;
+    assert.ok(template.bgEmbedding);
+    const manual = parseTemplateSpec(serializeTemplateSpec({
+      ...template, source: 'user', id: 'import-1', bgEmbedding: null, embeddingPending: true,
+    }));
+    assert.ok(manual.poseSpec);
+    assert.deepEqual(rankTemplatesByScene([manual], template.bgEmbedding, 3), []);
   });
 
   it('groups templates into the four shooting scenes', () => {

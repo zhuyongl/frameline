@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { planFrameTasks } from './frameScheduler';
+import { createFrameRequest, visibleFrameRect } from './frameRequest';
+
+describe('iOS camera frame handoff', () => {
+  it('permits a single request and drops late copies after cancellation', async () => {
+    let id = 0;
+    let released = 0;
+    const image = { dispose() { released++; } };
+    const request = createFrameRequest<typeof image>((value) => { id = value; });
+    const first = request.take();
+    const oldId = id;
+    await assert.rejects(request.take(), /已有采样/);
+    request.cancel();
+    await assert.rejects(first, /中断/);
+    assert.equal(id, 0);
+    const next = request.take();
+    request.accept(oldId, image);
+    assert.equal(released, 1);
+    request.accept(id, image);
+    assert.equal(await next, image);
+    assert.equal(released, 1);
+  });
+
+  it('can request another frame after a timeout or camera conversion failure', async () => {
+    let id = 0;
+    const request = createFrameRequest((value) => { id = value; }, 5);
+    await assert.rejects(request.take(), /超时/);
+    const failed = request.take();
+    request.accept(id, null);
+    await assert.rejects(failed, /转换/);
+    const good = request.take();
+    const image = { dispose() {} };
+    request.accept(id, image);
+    assert.equal(await good, image);
+  });
+
+  it('matches cover preview for portrait, landscape and square frames', () => {
+    assert.deepEqual(visibleFrameRect(480, 640, 3 / 4), { x: 0, y: 0, w: 480, h: 640 });
+    assert.deepEqual(visibleFrameRect(640, 480, 16 / 9), { x: 0, y: 60, w: 640, h: 360 });
+    assert.deepEqual(visibleFrameRect(480, 640, 1), { x: 0, y: 80, w: 480, h: 480 });
+    assert.throws(() => visibleFrameRect(0, 0, 1));
+  });
+});
+
+describe('unified frame scheduler', () => {
+  it('skips scheduling when disabled or another frame is in flight', () => {
+    assert.equal(
+      planFrameTasks({
+        enabled: false,
+        inFlight: false,
+        nowMs: 1000,
+        wantBrightness: true,
+        wantPose: true,
+        wantScene: true,
+        wantCompositionScore: false,
+        lastBrightnessAtMs: 0,
+        lastPoseAtMs: 0,
+        lastSceneAtMs: 0,
+        lastScoreAtMs: 0,
+      }),
+      null,
+    );
+
+    assert.equal(
+      planFrameTasks({
+        enabled: true,
+        inFlight: true,
+        nowMs: 1000,
+        wantBrightness: true,
+        wantPose: true,
+        wantScene: true,
+        wantCompositionScore: false,
+        lastBrightnessAtMs: 0,
+        lastPoseAtMs: 0,
+        lastSceneAtMs: 0,
+        lastScoreAtMs: 0,
+      }),
+      null,
+    );
+  });
+
+  it('dispatches only analyzers whose intervals have elapsed and stays quiet otherwise', () => {
+    const first = planFrameTasks({
+      enabled: true,
+      inFlight: false,
+      nowMs: 1000,
+      wantBrightness: true,
+      wantPose: true,
+      wantScene: true,
+      wantCompositionScore: false,
+      lastBrightnessAtMs: 0,
+      lastPoseAtMs: 0,
+      lastSceneAtMs: 0,
+      lastScoreAtMs: 0,
+    });
+    assert.deepEqual(first, {
+      runBrightness: true,
+      runPose: true,
+      runScene: true,
+      runCompositionScore: false,
+    });
+
+    const tooSoon = planFrameTasks({
+      enabled: true,
+      inFlight: false,
+      nowMs: 1100,
+      wantBrightness: true,
+      wantPose: true,
+      wantScene: true,
+      wantCompositionScore: false,
+      lastBrightnessAtMs: 1000,
+      lastPoseAtMs: 1000,
+      lastSceneAtMs: 1000,
+      lastScoreAtMs: 0,
+    });
+    assert.equal(tooSoon, null);
+
+    const poseDueSceneNotDue = planFrameTasks({
+      enabled: true,
+      inFlight: false,
+      nowMs: 1300,
+      wantBrightness: true,
+      wantPose: true,
+      wantScene: true,
+      wantCompositionScore: false,
+      lastBrightnessAtMs: 1000,
+      lastPoseAtMs: 1000,
+      lastSceneAtMs: 1000,
+      lastScoreAtMs: 0,
+    });
+    assert.deepEqual(poseDueSceneNotDue, {
+      runBrightness: true,
+      runPose: true,
+      runScene: false,
+      runCompositionScore: false,
+    });
+  });
+});

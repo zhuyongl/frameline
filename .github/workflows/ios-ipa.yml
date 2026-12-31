@@ -1,0 +1,148 @@
+name: Build Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Build configuration (Release = standalone offline IPA, Debug = Dev Client)
+        required: true
+        default: Release
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    name: Build iOS IPA (${{ inputs.configuration }})
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      EXPO_NO_TELEMETRY: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Verify toolchain
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          node --version
+          npm --version
+          pod --version
+
+      - name: Install JS dependencies and run checks
+        working-directory: app
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          python3 -B -m unittest discover -s scripts -p test_verify_ipa.py
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-ios-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
+          restore-keys: |
+            pods-ios-${{ runner.os }}-
+
+      - name: Generate iOS project via Expo Prebuild (without Android models)
+        working-directory: app
+        run: |
+          set -euo pipefail
+          npx --no-install expo prebuild --platform ios --clean --no-install 2>&1 | tee "$RUNNER_TEMP/frameline-prebuild.log"
+
+      - name: Install CocoaPods dependencies
+        working-directory: app/ios
+        run: |
+          set -euo pipefail
+          pod install --repo-update 2>&1 | tee "$RUNNER_TEMP/frameline-pods.log"
+          grep -q 'FramelineVision' Podfile.lock
+          grep -q 'VisionCameraWorklets' Podfile.lock
+
+      - name: Select application scheme and archive without signing
+        working-directory: app/ios
+        env:
+          BUILD_CONFIG: ${{ inputs.configuration }}
+        run: |
+          set -euo pipefail
+          projects=( *.xcodeproj )
+          [[ ${#projects[@]} -eq 1 && -d "${projects[0]}" ]]
+          scheme="${projects[0]%.xcodeproj}"
+          workspace="$scheme.xcworkspace"
+          test -d "$workspace"
+          xcodebuild -list -json -workspace "$workspace" > "$RUNNER_TEMP/schemes.json"
+          python3 - "$RUNNER_TEMP/schemes.json" "$scheme" <<'PY'
+          import json, sys
+          schemes = json.load(open(sys.argv[1]))['workspace']['schemes']
+          if sys.argv[2] not in schemes:
+              sys.exit(f"Missing app scheme {sys.argv[2]} in {schemes}")
+          PY
+          echo "Using workspace=$workspace scheme=$scheme configuration=$BUILD_CONFIG"
+          xcodebuild archive \
+            -workspace "$workspace" -scheme "$scheme" \
+            -configuration "$BUILD_CONFIG" -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/FrameLine.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            2>&1 | tee "$RUNNER_TEMP/frameline-archive.log"
+
+      - name: Validate and package the device app
+        working-directory: app/ios/build
+        env:
+          BUILD_CONFIG: ${{ inputs.configuration }}
+        run: |
+          set -euo pipefail
+          apps=( FrameLine.xcarchive/Products/Applications/*.app )
+          [[ ${#apps[@]} -eq 1 && -d "${apps[0]}" ]]
+          app="${apps[0]}"
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo "$app/$binary" -verify_arch arm64
+          mkdir Payload
+          cp -R "$app" Payload/
+          ipa="FrameLine-unsigned-$BUILD_CONFIG.ipa"
+          zip -qry "$ipa" Payload
+          python3 ../../scripts/verify_ipa.py "$ipa" "$BUILD_CONFIG"
+          shasum -a 256 "$ipa" | tee "$ipa.sha256"
+          ls -lh "$ipa"
+
+      - name: Upload IPA and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrameLine-ios-${{ inputs.configuration }}-unsigned-ipa
+          path: |
+            app/ios/build/FrameLine-unsigned-${{ inputs.configuration }}.ipa
+            app/ios/build/FrameLine-unsigned-${{ inputs.configuration }}.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/frameline-*.log
+            ${{ runner.temp }}/schemes.json
+          if-no-files-found: ignore
+          retention-days: 5

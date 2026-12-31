@@ -1,8 +1,10 @@
+import { Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  BackHandler,
   Image,
   Linking,
   PanResponder,
@@ -26,31 +28,44 @@ import {
 } from 'react-native-vision-camera';
 
 import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
+import { supportLevelForTemplate } from '../engine/mirror';
+import { observePerson } from '../engine/portrait';
+import {
+  INITIAL_SMART_ROUTE_STATE,
+  freshPose,
+  stepSmartRoute,
+  tappedSubject,
+  type SmartRouteState,
+} from '../engine/smartRoute';
 import { useLandscapeGuidance } from '../engine/useLandscapeGuidance';
 import { usePortraitGuidance } from '../engine/usePortraitGuidance';
+import { useUnifiedVision } from '../engine/useUnifiedVision';
+import { useFrameSource } from '../vision/useFrameSource';
 import {
   DiagnosticsHud,
-  LandscapeOverlay,
+  GhostOverlay,
   ImportFlow,
+  LandscapeOverlay,
+  PermissionGate,
   PortraitHud,
   PortraitOverlay,
-  ReviewConfigModal,
+  RecentShotsModal,
   ScoreRing,
+  SettingsModal,
   usePortraitHudState,
 } from '../overlay';
-import { thumbSourceFor } from '../storage/builtinTemplates';
-import {
-  DEFAULT_REVIEW_CONFIG,
-  loadReviewConfig,
-  missingKeyMessage,
-  requestDeepReview,
-  ReviewError,
-  saveReviewConfig,
-  type ReviewConfig,
-} from '../services';
 import { useTemplateLibrary } from '../storage';
-import type { CaptureMode } from '../types';
-import { cleanupSnapshot } from '../vision/nativeVision';
+import { thumbSourceFor } from '../storage/builtinTemplates';
+import { sceneIdFromTags, sceneLabel } from '../storage/scenes';
+import type {
+  CaptureIntent,
+  FramingKind,
+  PoseKeypoint,
+  ReferenceOverlayState,
+  ResolvedScene,
+  TemplateSpec,
+} from '../types';
+import { SCENE_SAMPLE_MS, SCENE_SEEK_SAMPLE_MS } from '../vision/sceneChange';
 import { routeLandscapeScene } from '../vision/subjectRoute';
 import {
   ASPECT_RATIOS,
@@ -59,27 +74,41 @@ import {
   previewAspectValue,
   type AspectRatioId,
 } from './aspect';
-import { compressFrameForReview, cropPhotoToAspect } from './crop';
+import {
+  getCaptureQueueController,
+  resolveQueuedShotUri,
+  stageCapturedPhoto,
+} from './captureQueue';
+import {
+  activeQueueCount,
+  canReserveSlot,
+  type CaptureQueueController,
+  type CaptureShotRecord,
+} from './captureQueueCore';
+import {
+  INITIAL_COUNTDOWN_STATE,
+  cancelCountdown,
+  captureBlockReason,
+  countdownLabel,
+  nextCountdownSetting,
+  startCountdown,
+  tickCountdown,
+  type CountdownState,
+} from './countdown';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
 import { normalizeExposureBias } from './exposure';
-import { ensureLibraryPermission } from './libraryPermission';
-import {
-  getPhotoLibraryPermission,
-  requestPhotoLibraryPermission,
-  savePhotoToLibrary,
-  toFileUri,
-} from './media';
 import {
   loadAspectRatio,
-  loadCaptureMode,
+  loadCaptureIntent,
   loadGuideVisibility,
+  loadHapticsEnabled,
   loadLandscapeTemplate,
   saveAspectRatio,
-  saveCaptureMode,
+  saveCaptureIntent,
   saveGuideVisibility,
+  saveHapticsEnabled,
   saveLandscapeTemplate,
 } from './persist';
-import { usePreviewBrightness } from './usePreviewBrightness';
 import {
   guideVisibilityLabel,
   nextGuideVisibility,
@@ -88,6 +117,7 @@ import {
   type GuideVisibility,
 } from './previewGesture';
 import type { FocusIndicatorState, LockedSubjectPoint } from './types';
+import { useHorizon } from './useHorizon';
 import {
   clamp,
   displayZoomRange,
@@ -101,6 +131,7 @@ const TAP_SLOP = 14;
 const EV_HIT_RADIUS = 96;
 const FOCUS_BOX = 72;
 const BANNER_MS = 2800;
+const GHOST_OPACITY_PRESETS = [0.15, 0.28, 0.45, 0.6];
 
 interface ViewSize {
   width: number;
@@ -137,6 +168,45 @@ function clampPoint(value: number): number {
   return clamp(value, 0, 1);
 }
 
+function framingLabel(framing: FramingKind): string {
+  switch (framing) {
+    case 'env':
+      return '环境';
+    case 'full':
+      return '全身';
+    case 'half':
+      return '半身';
+    case 'closeup':
+      return '特写';
+  }
+}
+
+function formatPlanLabel(template: TemplateSpec | null, recommendMode: 'auto' | 'manual'): string {
+  if (!template) {
+    return '自动匹配参考';
+  }
+  const scene = template.mode === 'landscape' ? '风景参考' : sceneLabel(sceneIdFromTags(template.tags, template.id));
+  const framing = framingLabel(template.framing);
+  const sourceTag = template.source === 'user' ? '自导' : recommendMode === 'auto' ? '推荐' : '预设';
+  return `${scene} · ${framing} (${sourceTag})`;
+}
+
+function poseContainsTap(pose: PoseKeypoint[], nx: number, ny: number): boolean {
+  const visible = pose.filter((point) => point.visibility >= 0.3);
+  if (visible.length < 6) {
+    return false;
+  }
+  const xs = visible.map((point) => point.x);
+  const ys = visible.map((point) => point.y);
+  const pad = 0.06;
+  return (
+    nx >= Math.min(...xs) - pad &&
+    nx <= Math.max(...xs) + pad &&
+    ny >= Math.min(...ys) - pad &&
+    ny <= Math.max(...ys) + pad
+  );
+}
+
 export function CameraScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -154,6 +224,9 @@ export function CameraScreen() {
   const cameraReadyRef = useRef(false);
   const pendingExposureRef = useRef<number | null>(null);
   const exposureInFlightRef = useRef(false);
+  const queueControllerRef = useRef<CaptureQueueController | null>(null);
+  const [queueAttempt, setQueueAttempt] = useState(0);
+  const queueFailed = useRef(false);
 
   const { hasPermission, requestPermission, canRequestPermission, status } = useCameraPermission();
   const preferredDevice = useCameraDevice('back', {
@@ -169,22 +242,38 @@ export function CameraScreen() {
   });
 
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-  const [mode, setMode] = useState<CaptureMode>('portrait');
-  const [modeReady, setModeReady] = useState(false);
+  const [intent, setIntent] = useState<CaptureIntent>('smart');
+  const [prefsReady, setPrefsReady] = useState(false);
   const [landscapeTemplate, setLandscapeTemplate] = useState<LandscapeTemplateId>('thirds');
   const [guideVisibility, setGuideVisibility] = useState<GuideVisibility>('full');
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [cleanPreviewHeld, setCleanPreviewHeld] = useState(false);
-  const [reviewConfig, setReviewConfig] = useState<ReviewConfig>(DEFAULT_REVIEW_CONFIG);
-  const [reviewConfigOpen, setReviewConfigOpen] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
+
   const library = useTemplateLibrary();
+  const portraitHud = usePortraitHudState();
   const [importOpen, setImportOpen] = useState(false);
-  const [selectedLandscapeTemplateId, setSelectedLandscapeTemplateId] = useState<string | null>(null);
-  const guidesEnabled = guideVisibility !== 'hidden' && !importOpen;
-  const overlayOpacity = overlayOpacityFor(guideVisibility);
-  const overlaysVisible = guidesEnabled && !cleanPreviewHeld;
-  const [libraryDeniedMessage, setLibraryDeniedMessage] = useState<string | null>(null);
-  const [libraryNeedsSettings, setLibraryNeedsSettings] = useState(false);
+  const [recentModalOpen, setRecentModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
+
+  const [smartRoute, setSmartRoute] = useState<SmartRouteState>(INITIAL_SMART_ROUTE_STATE);
+  const [tappedSmartScene, setTappedSmartScene] = useState<Exclude<ResolvedScene, 'unknown'> | null>(null);
+  const [referenceOverlay, setReferenceOverlay] = useState<ReferenceOverlayState | null>(null);
+  const [flippedHorizontal, setFlippedHorizontal] = useState(false);
+  const [comparingOriginal, setComparingOriginal] = useState(false);
+  const [adjustingGhost, setAdjustingGhost] = useState(false);
+  const [manualPortraitTemplateId, setManualPortraitTemplateId] = useState<string | null>(null);
+
+  const [countdown, renderCountdown] = useState<CountdownState>(INITIAL_COUNTDOWN_STATE);
+  // 取消和触发共用即时状态，避免 React 重放更新函数时重复拍摄。
+  const countdownRef = useRef(INITIAL_COUNTDOWN_STATE);
+  const setCountdown = useCallback((update: (current: CountdownState) => CountdownState) => {
+    const next = update(countdownRef.current);
+    countdownRef.current = next;
+    renderCountdown(next);
+  }, []);
+  const [queueRecords, setQueueRecords] = useState<CaptureShotRecord[]>([]);
+
   const [nativeZoom, setNativeZoom] = useState(1);
   const [displayZoom, setDisplayZoom] = useState(1);
   const [availableZooms, setAvailableZooms] = useState<number[]>([1]);
@@ -196,50 +285,174 @@ export function CameraScreen() {
   const [banner, setBanner] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const [manualPortraitTemplateId, setManualPortraitTemplateId] = useState<string | null>(null);
-  const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
-  const portraitHud = usePortraitHudState();
 
-  const modeRef = useRef(mode);
+  const resolvedScene: ResolvedScene = referenceOverlay
+    ? referenceOverlay.scene
+    : intent === 'smart'
+      ? smartRoute.scene
+      : intent;
+  const isGhostOnly = referenceOverlay?.displayMode === 'ghost';
+  const modalBlocking =
+    importOpen || recentModalOpen || settingsModalOpen || portraitHud.pickerOpen || portraitHud.inspecting;
+  const guidesEnabled = guideVisibility !== 'hidden' && !modalBlocking;
+  const overlayOpacity = overlayOpacityFor(guideVisibility);
+  const overlaysVisible = guidesEnabled && !cleanPreviewHeld;
+
+  const intentRef = useRef(intent);
+  const validPoseAtRef = useRef<number | null>(null);
+  const referenceOverlayRef = useRef(referenceOverlay);
+  const posesRef = useRef<PoseKeypoint[][]>([]);
   const exposureBiasRef = useRef(exposureBias);
   const exposureRangeRef = useRef(exposureRange);
   const focusRef = useRef(focus);
-  modeRef.current = mode;
+  const aspectRatioRef = useRef(aspectRatio);
+  const isLandscapeRef = useRef(isLandscape);
+  const displayZoomRef = useRef(displayZoom);
+  const queueRecordsRef = useRef(queueRecords);
+
+  intentRef.current = intent;
+  referenceOverlayRef.current = referenceOverlay;
   exposureBiasRef.current = exposureBias;
   exposureRangeRef.current = exposureRange;
   focusRef.current = focus;
+  aspectRatioRef.current = aspectRatio;
+  isLandscapeRef.current = isLandscape;
+  displayZoomRef.current = displayZoom;
+  queueRecordsRef.current = queueRecords;
 
-  const landscapeTooDark = usePreviewBrightness({
-    enabled: mode === 'landscape' && guidesEnabled && appActive && cameraReady,
-    cameraRef,
+  const previewAspect = previewAspectValue(aspectRatio, isLandscape);
+  const { frameOutput, takeSample } = useFrameSource(cameraRef, previewAspect);
+  const [disableFrameOutput, setDisableFrameOutput] = useState(false);
+  const visionEnabled = hasPermission && appActive && guidesEnabled && !importOpen;
+  const sensorActive = visionEnabled && !countdown.active && !isGhostOnly;
+  const horizon = useHorizon(sensorActive);
+
+  const landscapeRuleScoreRef = useRef<number | null>(null);
+  const unifiedVision = useUnifiedVision({
+    enabled: visionEnabled && !disableFrameOutput,
+    takeSample,
     cameraReady,
+    resolvedScene,
+    wantPose:
+      !isGhostOnly &&
+      !countdown.active &&
+      (intent === 'smart' || resolvedScene === 'portrait'),
+    wantSceneEmbedding:
+      !isGhostOnly &&
+      !countdown.active &&
+      !referenceOverlay &&
+      !manualPortraitTemplateId &&
+      resolvedScene === 'portrait',
+    sceneIntervalMs: manualPortraitTemplateId ? SCENE_SAMPLE_MS : SCENE_SEEK_SAMPLE_MS,
+    wantCompositionScore:
+      !isGhostOnly &&
+      !countdown.active &&
+      !referenceOverlay &&
+      resolvedScene === 'landscape',
+    lockedSubject,
+    fallbackScore: () => landscapeRuleScoreRef.current,
   });
+  posesRef.current = unifiedVision.poses;
+  validPoseAtRef.current = unifiedVision.poseReady ? unifiedVision.validPoseAt : null;
+
+  const portraitActive =
+    hasPermission &&
+    resolvedScene === 'portrait' &&
+    guidesEnabled &&
+    appActive &&
+    !importOpen &&
+    !isGhostOnly;
+  const landscapeActive =
+    hasPermission &&
+    resolvedScene === 'landscape' &&
+    guidesEnabled &&
+    appActive &&
+    !importOpen &&
+    !isGhostOnly;
+  const effectivePortraitFlip = referenceOverlay
+    ? referenceOverlay.flippedHorizontal
+    : flippedHorizontal;
+
+  const portraitGuidance = usePortraitGuidance({
+    active: portraitActive,
+    vision: unifiedVision,
+    horizon,
+    currentZoom: displayZoom,
+    lockedSubject,
+    manualTemplateId:
+      referenceOverlay?.scene === 'portrait' ? referenceOverlay.templateId : manualPortraitTemplateId,
+    templates: library.portraitTemplates,
+    flippedHorizontal: effectivePortraitFlip,
+    hapticsEnabled,
+    paused: countdown.active,
+  });
+
   const landscapeGuidance = useLandscapeGuidance({
-    mode,
+    active: landscapeActive,
+    horizon,
     lockedSubject,
     template: landscapeTemplate,
-    guidesEnabled,
-    appActive,
     currentZoom: displayZoom,
-    tooDark: landscapeTooDark,
-    cameraRef,
-    cameraReady,
+    tooDark: unifiedVision.tooDark,
+    trainedCompositionScore: unifiedVision.trainedCompositionScore,
+    hapticsEnabled,
+    paused: countdown.active,
   });
-  const portraitGuidance = usePortraitGuidance({
-    mode,
-    guidesEnabled,
-    appActive,
-    cameraRef,
-    cameraReady,
-    currentZoom: displayZoom,
+  landscapeRuleScoreRef.current = landscapeGuidance.snapshot.compositionScore;
+
+  const landscapeScene = routeLandscapeScene(
+    resolvedScene === 'landscape' ? 'landscape' : 'portrait',
     lockedSubject,
-    manualTemplateId: manualPortraitTemplateId,
-    templates: library.portraitTemplates,
-  });
-  const landscapeScene = routeLandscapeScene(mode, lockedSubject);
-  const selectedLandscapeTemplate =
-    library.landscapeTemplates.find((item) => item.id === selectedLandscapeTemplateId) ?? null;
-  const landscapeThumb = selectedLandscapeTemplate ? thumbSourceFor(selectedLandscapeTemplate) : null;
+  );
+  const referenceTemplate = referenceOverlay
+    ? (library.allTemplates.find((item) => item.id === referenceOverlay.templateId) ?? null)
+    : null;
+  const activePortraitThumb = portraitGuidance.template
+    ? thumbSourceFor(portraitGuidance.template)
+    : null;
+  const activeReferenceThumb = referenceTemplate ? thumbSourceFor(referenceTemplate) : null;
+
+  // 智能模式自动分流：单人明确入画 → 人像，无人 → 风景，多人或未识别时保守等待点选。
+  useEffect(() => {
+    const syncSmartRoute = () => {
+      if (countdown.active) return;
+      const sampledAt = unifiedVision.validPoseAt;
+      const now = Date.now();
+      const validPoses = unifiedVision.poses.filter((pose) => observePerson(pose) != null);
+      const primaryHeight = observePerson(unifiedVision.keypoints)?.heightRatio ?? 0;
+      setSmartRoute((current) =>
+        stepSmartRoute(current, {
+          intent,
+          // 只有新样本才能推进切换计时，重复轮询同一帧只检查过期。
+          now: sampledAt ?? now,
+          shaking: horizon.shaking,
+          detectorReady: cameraReady && freshPose(unifiedVision.poseReady, sampledAt, now),
+          referenceScene: referenceOverlay?.scene ?? null,
+          tappedScene: intent === 'smart' ? tappedSmartScene : null,
+          personCount: validPoses.length,
+          primaryHeightRatio: primaryHeight,
+        }),
+      );
+    };
+
+    syncSmartRoute();
+    if (intent !== 'smart' || referenceOverlay || tappedSmartScene) {
+      return;
+    }
+    const timer = setInterval(syncSmartRoute, 250);
+    return () => clearInterval(timer);
+  }, [
+    horizon.shaking,
+    intent,
+    referenceOverlay,
+    tappedSmartScene,
+    unifiedVision.keypoints,
+    countdown.active,
+    cameraReady,
+    unifiedVision.validPoseAt,
+    unifiedVision.poseReady,
+    unifiedVision.poses,
+  ]);
 
   const clearLongPressTimer = () => {
     if (longPressTimerRef.current) {
@@ -264,9 +477,14 @@ export function CameraScreen() {
       if (isTransientCameraError(error)) {
         return;
       }
+      if (frameOutput && !disableFrameOutput && !cameraReadyRef.current) {
+        setDisableFrameOutput(true);
+        showBanner('实时分析启动失败，已切换到普通拍照');
+        return;
+      }
       showBanner(toUserCameraMessage(error, '相机暂时无法完成这次操作，请再试一次'));
     },
-    [showBanner],
+    [disableFrameOutput, frameOutput, showBanner],
   );
 
   const scheduleHideFocus = (locked: boolean) => {
@@ -298,19 +516,16 @@ export function CameraScreen() {
     setExposureRange(nextExposureRange);
   }, []);
 
-  const applyDisplayZoom = useCallback(
-    async (nextDisplayZoom: number) => {
-      const controller = cameraRef.current?.controller;
-      if (!controller) {
-        setDisplayZoom(nextDisplayZoom);
-        return;
-      }
-      const nextNative = nativeZoomForDisplay(controller, nextDisplayZoom);
-      setNativeZoom(nextNative);
+  const applyDisplayZoom = useCallback(async (nextDisplayZoom: number) => {
+    const controller = cameraRef.current?.controller;
+    if (!controller) {
       setDisplayZoom(nextDisplayZoom);
-    },
-    [],
-  );
+      return;
+    }
+    const nextNative = nativeZoomForDisplay(controller, nextDisplayZoom);
+    setNativeZoom(nextNative);
+    setDisplayZoom(nextDisplayZoom);
+  }, []);
 
   const flushExposure = useCallback(async () => {
     if (exposureInFlightRef.current) {
@@ -361,12 +576,19 @@ export function CameraScreen() {
         return;
       }
 
-      const normalized: LockedSubjectPoint = {
-        x: clampPoint(viewX / size.width),
-        y: clampPoint(viewY / size.height),
-        mode: modeRef.current,
-      };
-      setLockedSubject(normalized);
+      const nx = clampPoint(viewX / size.width);
+      const ny = clampPoint(viewY / size.height);
+      const hitPose = freshPose(cameraReadyRef.current, validPoseAtRef.current, Date.now()) &&
+        posesRef.current.some((pose) => observePerson(pose) != null && poseContainsTap(pose, nx, ny));
+      const subjectMode = tappedSubject(
+        referenceOverlayRef.current?.scene ?? intentRef.current, hitPose, locked,
+      );
+      if (subjectMode) {
+        if (intentRef.current === 'smart' && !referenceOverlayRef.current) {
+          setTappedSmartScene(subjectMode);
+        }
+        setLockedSubject({ x: nx, y: ny, mode: subjectMode });
+      }
       setFocus({ viewX, viewY, locked });
       scheduleHideFocus(locked);
 
@@ -396,9 +618,10 @@ export function CameraScreen() {
         }
       }
     },
-    [],
+    [showBanner],
   );
 
+  // 取景窗长按永远用于锁定 AE/AF，不承载预览隐藏等歧义手势。
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -433,11 +656,9 @@ export function CameraScreen() {
               hasFocusReticle: currentFocus != null,
               nearFocusReticle: nearFocus,
             });
-            if (action === 'clean-preview') {
-              setCleanPreviewHeld(true);
-              return;
+            if (action === 'lock-ae-af') {
+              void focusAt(session.startX, session.startY, true);
             }
-            void focusAt(session.startX, session.startY, true);
           }, LONG_PRESS_MS);
         },
         onPanResponderMove: (event: GestureResponderEvent) => {
@@ -475,7 +696,6 @@ export function CameraScreen() {
           const session = touchRef.current;
           clearLongPressTimer();
           touchRef.current = null;
-          setCleanPreviewHeld(false);
           if (!session || session.longPressFired || session.adjustingExposure) {
             return;
           }
@@ -486,41 +706,83 @@ export function CameraScreen() {
         onPanResponderTerminate: () => {
           clearLongPressTimer();
           touchRef.current = null;
-          setCleanPreviewHeld(false);
         },
       }),
     [applyExposure, focusAt],
   );
 
+  // 启动加载偏好与有界保存队列。
+  useEffect(() => {
+    void Promise.all([
+      loadCaptureIntent(),
+      loadLandscapeTemplate(),
+      loadAspectRatio(),
+      loadGuideVisibility(),
+      loadHapticsEnabled(),
+    ]).then(([storedIntent, storedTemplate, storedAspect, storedGuides, storedHaptics]) => {
+      setIntent(storedIntent);
+      setLandscapeTemplate(storedTemplate);
+      setAspectRatio(storedAspect);
+      setGuideVisibility(storedGuides);
+      setHapticsEnabled(storedHaptics);
+      setPrefsReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    void getCaptureQueueController().then((controller) => {
+      if (!active) {
+        return;
+      }
+      queueControllerRef.current = controller;
+      unsubscribe = controller.subscribe((records) => {
+        setQueueRecords(records);
+      });
+      return controller.drain();
+    }).catch(() => {
+      if (!active) return;
+      queueFailed.current = !queueControllerRef.current;
+      showBanner('保存队列读取失败，请检查存储空间后按快门重试');
+    });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+      queueControllerRef.current = null;
+    };
+  }, [queueAttempt, showBanner]);
+
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
-      setAppActive(nextState === 'active');
+      const nextActive = nextState === 'active';
+      setAppActive(nextActive);
+      if (!nextActive) {
+        setCleanPreviewHeld(false);
+        setComparingOriginal(false);
+        setCountdown((current) => cancelCountdown(current));
+      }
     });
     return () => subscription.remove();
   }, []);
 
   useEffect(() => {
-    void Promise.all([
-      loadCaptureMode(),
-      loadLandscapeTemplate(),
-      loadAspectRatio(),
-      loadGuideVisibility(),
-      loadReviewConfig(),
-    ]).then(([storedMode, storedTemplate, storedAspect, storedGuides, storedReview]) => {
-      setMode(storedMode);
-      setLandscapeTemplate(storedTemplate);
-      setAspectRatio(storedAspect);
-      setGuideVisibility(storedGuides);
-      setReviewConfig(storedReview);
-      setModeReady(true);
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (countdown.active) {
+        setCountdown((current) => cancelCountdown(current));
+        return true;
+      }
+      return false;
     });
-  }, []);
+    return () => sub.remove();
+  }, [countdown.active]);
 
   useEffect(() => {
-    if (!hasPermission && canRequestPermission) {
-      void requestPermission();
+    if (modalBlocking) {
+      setCountdown((current) => cancelCountdown(current));
     }
-  }, [canRequestPermission, hasPermission, requestPermission]);
+  }, [modalBlocking]);
 
   useEffect(() => {
     return () => {
@@ -533,6 +795,108 @@ export function CameraScreen() {
       }
     };
   }, []);
+
+  const executeCapture = useCallback(async () => {
+    if (capturingRef.current) {
+      return;
+    }
+    capturingRef.current = true;
+    setCapturing(true);
+    setBanner(null);
+    if (hideBannerTimerRef.current) {
+      clearTimeout(hideBannerTimerRef.current);
+      hideBannerTimerRef.current = null;
+    }
+
+    const frozenAspect = aspectRatioRef.current;
+    const frozenLandscape = isLandscapeRef.current;
+    const frozenTargetAspect = previewAspectValue(frozenAspect, frozenLandscape);
+    const frozenZoom = displayZoomRef.current;
+
+    try {
+      const controller = queueControllerRef.current;
+      if (!controller) {
+        if (queueFailed.current) {
+          queueFailed.current = false;
+          setQueueAttempt((value) => value + 1);
+        }
+        showBanner('保存队列正在准备，请稍后再试');
+        return;
+      }
+      const reason = captureBlockReason({
+        active: appActive && AppState.currentState === 'active' && !modalBlocking,
+        cameraReady: hasPermission && cameraReadyRef.current && !!cameraRef.current,
+        hasSlot: canReserveSlot(controller.snapshot()),
+        availableBytes: Paths.availableDiskSpace,
+      });
+      if (reason) {
+        showBanner(reason);
+        return;
+      }
+      const photo = await photoOutput.capturePhotoToFile({ flashMode: 'off' }, {});
+      const shotId = `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const relativePath = await stageCapturedPhoto(shotId, photo.filePath);
+      const record: CaptureShotRecord = {
+        shotId,
+        status: 'queued',
+        relativePath,
+        aspectRatio: frozenAspect,
+        isLandscape: frozenLandscape,
+        targetAspect: frozenTargetAspect,
+        zoom: frozenZoom,
+        createdAtMs: Date.now(),
+        cropFallback: false,
+      };
+      try {
+        await controller.enqueue(record);
+      } catch {
+        showBanner('照片登记失败，请检查空间并重启，在最近拍摄中核对');
+        return;
+      }
+      setThumbnailUri(resolveQueuedShotUri(relativePath));
+      void controller.drain().catch(() => showBanner('保存中断，请查看最近拍摄'));
+    } catch (error) {
+      showBanner(toUserCameraMessage(error, '拍照或暂存失败，请再试一次'));
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
+    }
+  }, [appActive, hasPermission, modalBlocking, photoOutput, showBanner]);
+
+  const executeCaptureRef = useRef(executeCapture);
+  executeCaptureRef.current = executeCapture;
+
+  useEffect(() => {
+    if (!countdown.active) {
+      return;
+    }
+    const timer = setInterval(() => {
+      const current = countdownRef.current;
+      if (!current.active) return;
+      const next = tickCountdown(current, Date.now());
+      if (next.state.remainingSec !== current.remainingSec || next.fire) {
+        setCountdown(() => next.state);
+      }
+      if (next.fire) void executeCaptureRef.current();
+    }, 100);
+    return () => clearInterval(timer);
+  }, [countdown.active]);
+
+  const onShutterPress = () => {
+    if (countdown.active) {
+      setCountdown((current) => cancelCountdown(current));
+      return;
+    }
+    if (countdown.setting > 0) {
+      if (!canReserveSlot(queueRecordsRef.current)) {
+        showBanner('正在保存，请稍候');
+        return;
+      }
+      setCountdown((current) => startCountdown(current, Date.now()));
+      return;
+    }
+    void executeCapture();
+  };
 
   const onPreviewLayout = (event: LayoutChangeEvent) => {
     const nextSize = {
@@ -559,17 +923,19 @@ export function CameraScreen() {
 
   const onCameraStopped = () => {
     cameraReadyRef.current = false;
+    setCountdown(cancelCountdown);
     setCameraReady(false);
   };
 
-  const onSelectMode = (nextMode: CaptureMode) => {
-    setMode(nextMode);
-    void saveCaptureMode(nextMode);
-    if (nextMode !== 'landscape') {
-      setLockedSubject((current) => (current?.mode === 'landscape' ? null : current));
-    }
-    if (nextMode !== 'portrait') {
-      setLockedSubject((current) => (current?.mode === 'portrait' ? null : current));
+  const onSelectIntent = (nextIntent: CaptureIntent) => {
+    setCountdown((current) => cancelCountdown(current));
+    setIntent(nextIntent);
+    void saveCaptureIntent(nextIntent);
+    setTappedSmartScene(null);
+    setLockedSubject(null);
+    if (referenceOverlay && nextIntent !== 'smart' && referenceOverlay.scene !== nextIntent) {
+      setReferenceOverlay(null);
+      setAdjustingGhost(false);
       setManualPortraitTemplateId(null);
     }
   };
@@ -579,8 +945,15 @@ export function CameraScreen() {
     void saveLandscapeTemplate(nextTemplate);
   };
 
+  const onCycleLandscapeTemplate = (delta: 1 | -1) => {
+    const index = LANDSCAPE_TEMPLATES.findIndex((item) => item.id === landscapeTemplate);
+    const nextIndex = (index + delta + LANDSCAPE_TEMPLATES.length) % LANDSCAPE_TEMPLATES.length;
+    onSelectLandscapeTemplate(LANDSCAPE_TEMPLATES[nextIndex]!.id);
+  };
+
   const onClearLockedSubject = () => {
     setLockedSubject(null);
+    setTappedSmartScene(null);
   };
 
   const onSelectAspectRatio = (nextRatio: AspectRatioId) => {
@@ -588,101 +961,129 @@ export function CameraScreen() {
     void saveAspectRatio(nextRatio);
   };
 
-  const onDeepReview = async () => {
-    if (reviewing) {
-      return;
-    }
-    const camera = cameraRef.current;
-    if (!camera) {
-      showBanner('相机还没准备好，请稍后再点评');
-      return;
-    }
-    setReviewing(true);
-    let snapshotPath: string | null = null;
-    try {
-      const snapshot = await camera.takeSnapshot();
-      snapshotPath = await snapshot.saveToTemporaryFileAsync('jpg', 70);
-      const compressed = await compressFrameForReview(snapshotPath);
-      const text = await requestDeepReview({
-        config: reviewConfig,
-        imageBase64: compressed.base64,
-        mode,
-      });
-      showBanner(text);
-    } catch (error) {
-      if (error instanceof ReviewError) {
-        showBanner(error.message);
-        if (error.message === missingKeyMessage()) {
-          setReviewConfigOpen(true);
-        }
-        return;
-      }
-      showBanner('点评失败，请再试一次');
-    } finally {
-      if (snapshotPath) {
-        void cleanupSnapshot(snapshotPath);
-      }
-      setReviewing(false);
-    }
+  const onCycleAspectRatio = () => {
+    const index = ASPECT_RATIOS.indexOf(aspectRatio);
+    const next = ASPECT_RATIOS[(index + 1) % ASPECT_RATIOS.length] ?? DEFAULT_ASPECT_RATIO;
+    onSelectAspectRatio(next);
   };
 
-  const onCapture = async () => {
-    if (capturingRef.current) {
-      return;
-    }
-    capturingRef.current = true;
-    setCapturing(true);
-    setBanner(null);
-    if (hideBannerTimerRef.current) {
-      clearTimeout(hideBannerTimerRef.current);
-      hideBannerTimerRef.current = null;
-    }
-    let captured = false;
-    try {
-      const photo = await photoOutput.capturePhotoToFile({ flashMode: 'off' }, {});
-      captured = true;
-      const capturedUri = toFileUri(photo.filePath);
-      let fileUri = capturedUri;
-      try {
-        fileUri = await cropPhotoToAspect(capturedUri, previewAspectValue(aspectRatio, isLandscape));
-      } catch {
-        fileUri = capturedUri;
-      }
-      setThumbnailUri(fileUri);
-
-      // 只在用户实际保存时检查，也覆盖在系统设置里撤销授权的情况。
-      const permission = await ensureLibraryPermission(
-        getPhotoLibraryPermission,
-        requestPhotoLibraryPermission,
+  const onToggleFlip = () => {
+    if (referenceOverlay) {
+      setReferenceOverlay((current) =>
+        current ? { ...current, flippedHorizontal: !current.flippedHorizontal } : null,
       );
-      if (!permission.granted) {
-        setLibraryNeedsSettings(permission.needsSettings);
-        setLibraryDeniedMessage(
-          permission.needsSettings
-            ? '相册权限已关闭，请到系统设置中开启后再保存。'
-            : '没有相册权限，这张照片还没保存到系统相册。',
-        );
-        showBanner(
-          permission.needsSettings
-            ? '相册权限已关闭，请在系统设置中允许保存。'
-            : '照片已拍下，但需要相册权限才能保存。',
-        );
-        return;
-      }
-
-      await savePhotoToLibrary(fileUri);
-      setLibraryDeniedMessage(null);
-      setLibraryNeedsSettings(false);
-      showBanner('已保存干净原图');
-    } catch (error) {
-      showBanner(captured ? '已拍摄，但未能确认相册保存结果。' : toUserCameraMessage(error, '拍照失败，请再试一次'));
-    } finally {
-      capturingRef.current = false;
-      setCapturing(false);
+      return;
     }
+    setFlippedHorizontal((current) => !current);
   };
 
-  if (!modeReady) {
+  const onEnterReference = (item: TemplateSpec) => {
+    setCountdown((current) => cancelCountdown(current));
+    setComparingOriginal(false);
+    setAdjustingGhost(false);
+    setLockedSubject(null);
+    setTappedSmartScene(null);
+
+    if (item.mode === 'portrait') {
+      setReferenceOverlay({
+        templateId: item.id,
+        scene: 'portrait',
+        support: supportLevelForTemplate(item),
+        displayMode: 'outline',
+        ghostOpacity: 0.28,
+        flippedHorizontal: false,
+        offsetX: 0,
+        offsetY: 0,
+        scale: 1,
+      });
+      setManualPortraitTemplateId(item.id);
+      portraitGuidance.selectTemplate(item.id);
+      return;
+    }
+
+    setReferenceOverlay({
+      templateId: item.id,
+      scene: 'landscape',
+      support: 'overlayOnly',
+      displayMode: 'ghost',
+      ghostOpacity: 0.28,
+      flippedHorizontal: false,
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
+    });
+    setManualPortraitTemplateId(null);
+  };
+
+  const onExitReference = () => {
+    setReferenceOverlay(null);
+    setComparingOriginal(false);
+    setAdjustingGhost(false);
+    setTappedSmartScene(null);
+    setLockedSubject(null);
+    setManualPortraitTemplateId(null);
+    portraitGuidance.reRecommend();
+  };
+
+  const referenceModal = (
+    <PortraitHud
+      template={referenceTemplate ?? portraitGuidance.template}
+      templates={library.allTemplates}
+      collapsed={portraitHud.collapsed}
+      inspecting={portraitHud.inspecting}
+      pickerOpen={portraitHud.pickerOpen}
+      onToggleCollapsed={portraitHud.toggleCollapsed}
+      onInspect={portraitHud.inspect}
+      onCloseInspect={portraitHud.closeInspect}
+      onOpenPicker={() => {
+        setCountdown((current) => cancelCountdown(current));
+        portraitHud.openPicker();
+      }}
+      onClosePicker={portraitHud.closePicker}
+      recommendMode={portraitGuidance.recommendMode}
+      sceneToast={portraitGuidance.sceneToast}
+      onCycle={portraitGuidance.cycleTemplate}
+      onSelect={(id) => {
+        const found = library.allTemplates.find((item) => item.id === id);
+        if (found) {
+          onEnterReference(found);
+        }
+      }}
+      onReRecommend={() => {
+        onExitReference();
+      }}
+      onPin={(id) => {
+        void library.pinTemplate(id);
+      }}
+      onHide={(id) => {
+        void library.hideTemplate(id);
+      }}
+      onDelete={(id) => {
+        void library.deleteTemplate(id).then((removed) => {
+          if (removed) {
+            if (referenceOverlay?.templateId === id) {
+              onExitReference();
+            }
+            showBanner('已删除个人参考图');
+          }
+        });
+      }}
+      onImport={() => {
+        portraitHud.closePicker();
+        setImportOpen(true);
+      }}
+      onSelectLandscape={(id) => {
+        const found = library.allTemplates.find((item) => item.id === id);
+        if (found) {
+          onEnterReference(found);
+        }
+      }}
+      selectedLandscapeId={referenceOverlay?.scene === 'landscape' ? referenceOverlay.templateId : null}
+      showFloatingThumb={false}
+    />
+  );
+
+  if (!prefsReady) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator color="#F5F5F5" />
@@ -694,43 +1095,65 @@ export function CameraScreen() {
   if (!hasPermission) {
     const denied = status === 'denied' || status === 'restricted' || !canRequestPermission;
     return (
-      <PermissionMessage
-        title="需要相机权限"
-        body={
-          denied
-            ? '定格线需要使用相机进行预览和拍照。请到系统设置中允许相机访问。'
-            : '定格线需要使用相机进行预览和拍照。'
-        }
-        actionLabel={denied ? '打开系统设置' : '允许使用相机'}
-        onPress={() => {
-          if (denied) {
-            void Linking.openSettings();
-            return;
-          }
-          void requestPermission();
-        }}
-      />
+      <View style={styles.root}>
+        <PermissionGate
+          denied={denied}
+          onRequestPermission={() => void requestPermission()}
+          onOpenSettings={() => void Linking.openSettings()}
+          onBrowseLibrary={portraitHud.openPicker}
+        />
+        {referenceModal}
+        <ImportFlow
+          visible={importOpen}
+          onClose={() => setImportOpen(false)}
+          onImported={(summary) => {
+            void library.reload();
+            showBanner(summary);
+          }}
+        />
+      </View>
     );
   }
 
   if (!device) {
     return (
-      <PermissionMessage
-        title="找不到可用相机"
-        body="这台设备没有可用的后置相机，暂时无法预览。"
-        actionLabel="重试"
-        onPress={() => undefined}
-      />
+      <View style={styles.centered}>
+        <Text style={styles.permissionTitle}>找不到可用相机</Text>
+        <Text style={styles.permissionBody}>这台设备没有可用的后置相机，暂时无法预览。</Text>
+        <StatusBar style="light" />
+      </View>
     );
   }
 
-  const modeLabel = mode === 'portrait' ? '人像' : '风景';
-  const previewAspect = previewAspectValue(aspectRatio, isLandscape);
+  const pendingCount = activeQueueCount(queueRecords);
+  const attentionCount = queueRecords.filter(
+    (item) => item.status === 'retryable' || item.status === 'needsCheck',
+  ).length;
   const fittedPreview = fitPreviewFrame(previewBounds, previewAspect);
   const landscapeHint =
     landscapeGuidance.snapshot.step?.satisfied && landscapeGuidance.shotAdvice
       ? landscapeGuidance.shotAdvice
       : (landscapeGuidance.snapshot.step?.message ?? null);
+  const portraitHint =
+    intent === 'smart' && smartRoute.ambiguousMultiPerson
+      ? '画面有多人，请点选要拍的主体'
+      : (portraitGuidance.snapshot.step?.message ?? portraitGuidance.statusText);
+  const currentLandscapeTemplateLabel =
+    LANDSCAPE_TEMPLATES.find((item) => item.id === landscapeTemplate)?.label ?? '三分线';
+
+  const smartStatusLabel =
+    intent === 'smart'
+      ? resolvedScene === 'portrait'
+        ? '智能·人像'
+        : resolvedScene === 'landscape'
+          ? '智能·风景'
+          : '智能识别'
+      : null;
+
+  const showFloatingThumb =
+    overlaysVisible && (Boolean(referenceOverlay && activeReferenceThumb) || (portraitActive && Boolean(activePortraitThumb)));
+  const previewThumb = referenceOverlay ? activeReferenceThumb : activePortraitThumb;
+
   const preview = (
     <View
       style={styles.preview}
@@ -745,39 +1168,57 @@ export function CameraScreen() {
         style={[styles.previewFrame, { width: fittedPreview.width, height: fittedPreview.height }]}
         onLayout={onPreviewLayout}
       >
-      <Camera
-        ref={cameraRef}
-        style={StyleSheet.absoluteFill}
-        device={device}
-        isActive={appActive && !importOpen}
-        outputs={[photoOutput]}
-        zoom={nativeZoom}
-        resizeMode="cover"
-        onStarted={onCameraStarted}
-        onStopped={onCameraStopped}
-        onError={handleCameraError}
-      />
-      <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
-      {mode === 'landscape' ? (
-        <LandscapeOverlay
-          width={previewSize.width}
-          height={previewSize.height}
-          rollDeg={landscapeGuidance.rollDeg}
-          evalResult={landscapeGuidance.evalResult}
-          visible={landscapeGuidance.guidesVisible && overlaysVisible}
-          alignedVisual={landscapeGuidance.alignedVisual}
-          fading={landscapeGuidance.fading}
-          hint={landscapeHint}
-          direction={
-            landscapeGuidance.snapshot.step?.satisfied
-              ? null
-              : (landscapeGuidance.snapshot.step?.direction ?? null)
-          }
-          guideOpacity={overlayOpacity}
+        <Camera
+          ref={cameraRef}
+          style={StyleSheet.absoluteFill}
+          device={device}
+          isActive={appActive && !importOpen}
+          outputs={frameOutput && !disableFrameOutput ? [photoOutput, frameOutput] : [photoOutput]}
+          orientationSource={frameOutput ? 'interface' : 'device'}
+          zoom={nativeZoom}
+          resizeMode="cover"
+          onStarted={onCameraStarted}
+          onStopped={onCameraStopped}
+          onError={handleCameraError}
         />
-      ) : null}
-      {mode === 'portrait' ? (
-        <>
+        <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
+
+        {referenceOverlay && referenceTemplate && referenceOverlay.displayMode === 'ghost' ? (
+          <GhostOverlay
+            template={referenceTemplate}
+            state={referenceOverlay}
+            currentAspectRatio={aspectRatio}
+            isLandscape={isLandscape}
+            visible={overlaysVisible}
+            comparingOriginal={comparingOriginal}
+            adjusting={adjustingGhost}
+            onChangeTransform={(patch) =>
+              setReferenceOverlay((current) => (current ? { ...current, ...patch } : null))
+            }
+            onSwitchAspect={onSelectAspectRatio}
+          />
+        ) : null}
+
+        {landscapeActive ? (
+          <LandscapeOverlay
+            width={previewSize.width}
+            height={previewSize.height}
+            rollDeg={landscapeGuidance.rollDeg}
+            evalResult={landscapeGuidance.evalResult}
+            visible={landscapeGuidance.guidesVisible && overlaysVisible}
+            alignedVisual={landscapeGuidance.alignedVisual}
+            fading={landscapeGuidance.fading}
+            hint={landscapeHint}
+            direction={
+              landscapeGuidance.snapshot.step?.satisfied
+                ? null
+                : (landscapeGuidance.snapshot.step?.direction ?? null)
+            }
+            guideOpacity={overlayOpacity}
+          />
+        ) : null}
+
+        {portraitActive ? (
           <PortraitOverlay
             width={previewSize.width}
             height={previewSize.height}
@@ -789,140 +1230,192 @@ export function CameraScreen() {
             alignedVisual={portraitGuidance.alignedVisual}
             fading={portraitGuidance.fading}
             showSilhouette={portraitGuidance.showSilhouette}
-            hint={
-              portraitGuidance.snapshot.step?.message ??
-              portraitGuidance.statusText
-            }
+            hint={portraitHint}
             direction={
               portraitGuidance.snapshot.step?.satisfied
                 ? null
                 : (portraitGuidance.snapshot.step?.direction ?? null)
             }
             guideOpacity={overlayOpacity}
+            flippedHorizontal={effectivePortraitFlip}
+            onSkipPose={portraitGuidance.skipPose}
           />
-          {overlaysVisible ? (
-          <PortraitHud
-            template={portraitGuidance.template}
-            templates={library.allTemplates}
-            collapsed={portraitHud.collapsed}
-            inspecting={portraitHud.inspecting}
-            pickerOpen={portraitHud.pickerOpen}
-            onToggleCollapsed={portraitHud.toggleCollapsed}
-            onInspect={portraitHud.inspect}
-            onCloseInspect={portraitHud.closeInspect}
-            onOpenPicker={portraitHud.openPicker}
-            onClosePicker={portraitHud.closePicker}
-            recommendMode={portraitGuidance.recommendMode}
-            sceneToast={portraitGuidance.sceneToast}
-            onCycle={portraitGuidance.cycleTemplate}
-            onSelect={(id) => {
-              setManualPortraitTemplateId(id);
-              portraitGuidance.selectTemplate(id);
-            }}
-            onReRecommend={() => {
-              setManualPortraitTemplateId(null);
-              portraitGuidance.reRecommend();
-            }}
-            onPin={(id) => {
-              void library.pinTemplate(id);
-            }}
-            onHide={(id) => {
-              void library.hideTemplate(id);
-            }}
-            onImport={() => {
-              portraitHud.closePicker();
-              setImportOpen(true);
-            }}
-            onSelectLandscape={(id) => {
-              setSelectedLandscapeTemplateId(id);
-              setMode('landscape');
-              void saveCaptureMode('landscape');
-            }}
-            selectedLandscapeId={selectedLandscapeTemplateId}
-          />
-          ) : null}
-        </>
-      ) : (
-        <>
-          {selectedLandscapeTemplate && landscapeThumb && overlaysVisible ? (
-            <View pointerEvents="box-none" style={styles.landscapeRefAnchor}>
-              <Image source={landscapeThumb} style={styles.landscapeRefThumb} />
-              <Pressable
-                onPress={() => setSelectedLandscapeTemplateId(null)}
-                style={styles.landscapeRefClear}
-              >
-                <Text style={styles.landscapeRefClearText}>清除参考</Text>
+        ) : null}
+
+        {intent === 'smart' &&
+        resolvedScene === 'unknown' &&
+        overlaysVisible &&
+        !referenceOverlay ? (
+          <View pointerEvents="none" style={styles.smartSeekingWrap}>
+            <Text style={styles.smartSeekingText}>
+              {disableFrameOutput || unifiedVision.consecutiveFailures >= 3
+                ? '实时分析暂不可用，仍可拍照或手选参考'
+                : smartRoute.ambiguousMultiPerson
+                  ? '画面有多人，请点选要拍的主体'
+                  : unifiedVision.tooDark
+                    ? '光线偏暗，可手动选择拍摄模式'
+                    : '正在识别画面，点人物可锁定主角…'}
+            </Text>
+          </View>
+        ) : null}
+
+        {showFloatingThumb ? (
+          <View pointerEvents="box-none" style={styles.refOverlayHeader}>
+            {previewThumb ? (
+              <Pressable onPress={portraitHud.inspect} style={styles.refThumbWrap}>
+                <Image source={previewThumb} style={styles.refThumbImage} />
               </Pressable>
-            </View>
-          ) : null}
-          {portraitHud.pickerOpen ? (
-        <PortraitHud
-          template={portraitGuidance.template}
-          templates={library.allTemplates}
-          collapsed
-          inspecting={false}
-          pickerOpen={portraitHud.pickerOpen}
-          onToggleCollapsed={portraitHud.toggleCollapsed}
-          onInspect={portraitHud.inspect}
-          onCloseInspect={portraitHud.closeInspect}
-          onOpenPicker={portraitHud.openPicker}
-          onClosePicker={portraitHud.closePicker}
-          recommendMode={portraitGuidance.recommendMode}
-          sceneToast={null}
-          onCycle={portraitGuidance.cycleTemplate}
-          onSelect={(id) => {
-            setManualPortraitTemplateId(id);
-            portraitGuidance.selectTemplate(id);
-            setMode('portrait');
-            void saveCaptureMode('portrait');
-          }}
-          onReRecommend={() => {
-            setManualPortraitTemplateId(null);
-            portraitGuidance.reRecommend();
-          }}
-          onPin={(id) => {
-            void library.pinTemplate(id);
-          }}
-          onHide={(id) => {
-            void library.hideTemplate(id);
-          }}
-          onImport={() => {
-            portraitHud.closePicker();
-            setImportOpen(true);
-          }}
-          onSelectLandscape={(id) => {
-            setSelectedLandscapeTemplateId(id);
-          }}
-          selectedLandscapeId={selectedLandscapeTemplateId}
+            ) : null}
+
+            {referenceOverlay ? (
+              <View style={styles.refControlsColumn}>
+                <View style={styles.refControlsRow}>
+                  {referenceOverlay.scene === 'portrait' ? (
+                    <Pressable
+                      onPress={() => {
+                        setAdjustingGhost(false);
+                        setComparingOriginal(false);
+                        setReferenceOverlay((current) =>
+                          current
+                            ? {
+                                ...current,
+                                displayMode: current.displayMode === 'outline' ? 'ghost' : 'outline',
+                              }
+                            : null,
+                        );
+                      }}
+                      style={styles.refChip}
+                    >
+                      <Text style={styles.refChipText}>
+                        {referenceOverlay.displayMode === 'outline' ? '切到叠影' : '切到轮廓'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable onPress={onToggleFlip} style={styles.refChip}>
+                    <Text
+                      style={[
+                        styles.refChipText,
+                        referenceOverlay.flippedHorizontal && styles.refChipTextActive,
+                      ]}
+                    >
+                      ⇄ 翻转
+                    </Text>
+                  </Pressable>
+                  <Pressable onPress={onExitReference} style={styles.refChip}>
+                    <Text style={styles.refChipText}>退出参考</Text>
+                  </Pressable>
+                </View>
+
+                {referenceOverlay.displayMode === 'ghost' ? (
+                  <View style={styles.refControlsRow}>
+                    {GHOST_OPACITY_PRESETS.map((preset) => {
+                      const active = Math.abs(referenceOverlay.ghostOpacity - preset) < 0.03;
+                      return (
+                        <Pressable
+                          key={preset}
+                          onPress={() =>
+                            setReferenceOverlay((current) =>
+                              current ? { ...current, ghostOpacity: preset } : null,
+                            )
+                          }
+                          style={[styles.opacityChip, active && styles.opacityChipActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.opacityChipText,
+                              active && styles.opacityChipTextActive,
+                            ]}
+                          >
+                            {Math.round(preset * 100)}%
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                    <Pressable
+                      onPressIn={() => setComparingOriginal(true)}
+                      onPressOut={() => setComparingOriginal(false)}
+                      style={styles.refChip}
+                    >
+                      <Text style={styles.refChipText}>按住对比</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setAdjustingGhost((current) => !current)}
+                      style={[styles.refChip, adjustingGhost && styles.refChipActive]}
+                    >
+                      <Text
+                        style={[styles.refChipText, adjustingGhost && styles.refChipTextActive]}
+                      >
+                        {adjustingGhost ? '完成微调' : '微调'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            ) : portraitGuidance.sceneToast ? (
+              <View pointerEvents="none" style={styles.sceneToastPill}>
+                <Text style={styles.sceneToastText}>{portraitGuidance.sceneToast}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {focus ? (
+          <FocusReticle
+            focus={focus}
+            exposureBias={exposureBias}
+            exposureSupported={exposureRange.supported}
+          />
+        ) : null}
+
+        {banner ? (
+          <View pointerEvents="none" style={styles.banner}>
+            <Text style={styles.bannerText} numberOfLines={3}>
+              {banner}
+            </Text>
+          </View>
+        ) : null}
+
+        {countdown.active ? (
+          <Pressable
+            onPress={() => setCountdown((current) => cancelCountdown(current))}
+            style={[StyleSheet.absoluteFill, styles.countdownOverlay]}
+          >
+            <Text style={styles.countdownNumber}>{countdown.remainingSec}</Text>
+            <Text style={styles.countdownCancel}>轻点画面取消倒计时</Text>
+          </Pressable>
+        ) : null}
+
+        <DiagnosticsHud
+          visible={diagnosticsVisible}
+          diagnostics={unifiedVision.diagnostics}
+          visionActive={visionEnabled && !disableFrameOutput && !countdown.active && !isGhostOnly}
+          sampleHz={unifiedVision.sampleHz}
+          failures={unifiedVision.consecutiveFailures}
         />
-          ) : null}
-        </>
-      )}
-      {focus ? (
-        <FocusReticle
-          focus={focus}
-          exposureBias={exposureBias}
-          exposureSupported={exposureRange.supported}
-        />
-      ) : null}
-      {banner ? (
-        <View style={styles.banner}>
-          <Text style={styles.bannerText} numberOfLines={3}>
-            {banner}
-          </Text>
+
+        {landscapeActive ? (
+          <ScoreRing
+            score={landscapeGuidance.snapshot.compositionScore}
+            visible={overlaysVisible && landscapeGuidance.guidesVisible}
+          />
+        ) : null}
+
+        <View pointerEvents="box-none" style={styles.zoomOverlayBar}>
+          {availableZooms.map((preset) => {
+            const selected = Math.abs(displayZoom - preset) < 0.08;
+            return (
+              <Pressable
+                key={preset}
+                onPress={() => void applyDisplayZoom(preset)}
+                style={[styles.zoomChip, selected && styles.zoomChipSelected]}
+              >
+                <Text style={[styles.zoomChipText, selected && styles.zoomChipTextSelected]}>
+                  {formatZoomLabel(preset)}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
-      ) : null}
-      <DiagnosticsHud
-        visible={diagnosticsVisible}
-        diagnostics={mode === 'portrait' ? portraitGuidance.diagnostics : null}
-        visionActive={mode === 'portrait' && guidesEnabled && appActive}
-      />
-      {mode === 'landscape' ? (
-        <ScoreRing
-          score={landscapeGuidance.snapshot.compositionScore}
-          visible={overlaysVisible && landscapeGuidance.guidesVisible}
-        />
-      ) : null}
       </View>
     </View>
   );
@@ -939,54 +1432,129 @@ export function CameraScreen() {
         },
       ]}
     >
-      <Pressable
-        onLongPress={() => setDiagnosticsVisible((current) => !current)}
-        delayLongPress={520}
-        hitSlop={8}
-      >
-        <Text style={styles.brand}>定格线</Text>
-      </Pressable>
-      <Text style={styles.modeBadge}>{modeLabel}</Text>
-      <View style={styles.landscapeTools}>
+      <View style={styles.toolbarGroup}>
+        <Pressable
+          onPress={() =>
+            setCountdown((current) => ({
+              ...cancelCountdown(current),
+              setting: nextCountdownSetting(current.setting),
+            }))
+          }
+          style={[styles.toolChip, countdown.setting > 0 && styles.toolChipActive]}
+        >
+          <Text style={[styles.toolChipText, countdown.setting > 0 && styles.toolChipTextActive]}>
+            {countdownLabel(countdown.setting)}
+          </Text>
+        </Pressable>
+
+        <Pressable onPress={onCycleAspectRatio} style={styles.toolChip}>
+          <Text style={styles.toolChipText}>画幅 {aspectRatio}</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.statusCenter}>
+        {smartStatusLabel ? <Text style={styles.smartBadge}>{smartStatusLabel}</Text> : null}
+        {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
+      </View>
+
+      <View style={styles.toolbarGroup}>
         <Pressable
           onPress={() => {
             const next = nextGuideVisibility(guideVisibility);
             setGuideVisibility(next);
             void saveGuideVisibility(next);
           }}
-          style={styles.toolChip}
+          onLongPress={() => setCleanPreviewHeld(true)}
+          onPressOut={() => setCleanPreviewHeld(false)}
+          delayLongPress={240}
+          style={[styles.toolChip, cleanPreviewHeld && styles.toolChipActive]}
         >
-          <Text style={styles.toolChipText}>{guideVisibilityLabel(guideVisibility)}</Text>
+          <Text style={[styles.toolChipText, cleanPreviewHeld && styles.toolChipTextActive]}>
+            {cleanPreviewHeld ? '纯净预览' : guideVisibilityLabel(guideVisibility)}
+          </Text>
         </Pressable>
-        <Pressable
-          onPress={() => void onDeepReview()}
-          onLongPress={() => setReviewConfigOpen(true)}
-          delayLongPress={420}
-          style={styles.toolChip}
-        >
-          <Text style={styles.toolChipText}>{reviewing ? '点评中' : '点评'}</Text>
-        </Pressable>
-        {mode === 'landscape' && landscapeScene === 'subject' ? (
-          <Pressable onPress={onClearLockedSubject} style={styles.toolChip}>
-            <Text style={styles.toolChipText}>清除主体</Text>
-          </Pressable>
-        ) : null}
-        {mode === 'landscape' ? (
-          <Pressable onPress={portraitHud.openPicker} style={styles.toolChip}>
-            <Text style={styles.toolChipText}>模板</Text>
-          </Pressable>
-        ) : null}
+
         <Pressable
           onPress={() => {
-            portraitHud.closePicker();
-            setImportOpen(true);
+            setCountdown((current) => cancelCountdown(current));
+            setSettingsModalOpen(true);
           }}
           style={styles.toolChip}
         >
-          <Text style={styles.toolChipText}>导入</Text>
+          <Text style={styles.toolChipText}>更多</Text>
         </Pressable>
-        {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
       </View>
+    </View>
+  );
+
+  const planStrip = (
+    <View style={[styles.planRow, isLandscape && styles.planColumn]}>
+      {resolvedScene === 'portrait' || referenceOverlay?.scene === 'portrait' ? (
+        <>
+          <Pressable
+            onPress={referenceOverlay ? portraitHud.openPicker : portraitGuidance.cycleTemplate}
+            style={styles.arrowBtn}
+          >
+            <Text style={styles.arrowBtnText}>‹</Text>
+          </Pressable>
+          <Pressable onPress={portraitHud.openPicker} style={styles.planPill}>
+            <Text style={styles.planPillText} numberOfLines={1}>
+              {formatPlanLabel(
+                referenceTemplate ?? portraitGuidance.template,
+                referenceOverlay ? 'manual' : portraitGuidance.recommendMode,
+              )}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={referenceOverlay ? portraitHud.openPicker : portraitGuidance.cycleTemplate}
+            style={styles.arrowBtn}
+          >
+            <Text style={styles.arrowBtnText}>›</Text>
+          </Pressable>
+          {!referenceOverlay ? (
+            <Pressable onPress={onToggleFlip} style={styles.miniActionChip}>
+              <Text
+                style={[styles.miniActionText, effectivePortraitFlip && styles.miniActionTextActive]}
+              >
+                ⇄ 翻转
+              </Text>
+            </Pressable>
+          ) : null}
+          {!referenceOverlay && portraitGuidance.recommendMode === 'manual' ? (
+            <Pressable onPress={portraitGuidance.reRecommend} style={styles.miniActionChip}>
+              <Text style={styles.miniActionText}>自动</Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : landscapeScene === 'subject' && !referenceOverlay ? (
+        <>
+          <Pressable onPress={() => onCycleLandscapeTemplate(-1)} style={styles.arrowBtn}>
+            <Text style={styles.arrowBtnText}>‹</Text>
+          </Pressable>
+          <View style={styles.planPill}>
+            <Text style={styles.planPillText}>{currentLandscapeTemplateLabel}</Text>
+          </View>
+          <Pressable onPress={() => onCycleLandscapeTemplate(1)} style={styles.arrowBtn}>
+            <Text style={styles.arrowBtnText}>›</Text>
+          </Pressable>
+        </>
+      ) : (
+        <View style={styles.planPillMuted}>
+          <Text style={styles.planPillMutedText} numberOfLines={1}>
+            {referenceOverlay
+              ? '风景叠影参考中'
+              : resolvedScene === 'landscape'
+                ? '纯风光构图 · 点击画面可锁定主体'
+                : '智能构图判断中'}
+          </Text>
+        </View>
+      )}
+
+      {lockedSubject || tappedSmartScene ? (
+        <Pressable onPress={onClearLockedSubject} style={styles.miniActionChip}>
+          <Text style={styles.miniActionText}>取消锁定</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 
@@ -1002,51 +1570,25 @@ export function CameraScreen() {
         },
       ]}
     >
-      <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
-        {ASPECT_RATIOS.map((ratio) => {
-          const selected = aspectRatio === ratio;
+      {planStrip}
+
+      <View style={[styles.modeRow, isLandscape && styles.modeColumn]}>
+        {(
+          [
+            { id: 'smart', label: '智能' },
+            { id: 'portrait', label: '人像' },
+            { id: 'landscape', label: '风景' },
+          ] as const
+        ).map((item) => {
+          const selected = intent === item.id;
           return (
             <Pressable
-              key={ratio}
-              onPress={() => onSelectAspectRatio(ratio)}
-              style={[styles.zoomChip, selected && styles.zoomChipSelected]}
+              key={item.id}
+              onPress={() => onSelectIntent(item.id)}
+              style={[styles.modeBtn, selected && styles.modeBtnSelected]}
             >
-              <Text style={[styles.zoomChipText, selected && styles.zoomChipTextSelected]}>{ratio}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      {mode === 'landscape' && landscapeScene === 'subject' ? (
-        <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
-          {LANDSCAPE_TEMPLATES.map((item) => {
-            const selected = landscapeTemplate === item.id;
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => onSelectLandscapeTemplate(item.id)}
-                style={[styles.zoomChip, selected && styles.zoomChipSelected]}
-              >
-                <Text style={[styles.zoomChipText, selected && styles.zoomChipTextSelected]}>
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-
-      <View style={[styles.zoomRow, isLandscape && styles.zoomColumn]}>
-        {availableZooms.map((preset) => {
-          const selected = Math.abs(displayZoom - preset) < 0.08;
-          return (
-            <Pressable
-              key={preset}
-              onPress={() => void applyDisplayZoom(preset)}
-              style={[styles.zoomChip, selected && styles.zoomChipSelected]}
-            >
-              <Text style={[styles.zoomChipText, selected && styles.zoomChipTextSelected]}>
-                {formatZoomLabel(preset)}
+              <Text style={[styles.modeBtnText, selected && styles.modeBtnTextSelected]}>
+                {item.label}
               </Text>
             </Pressable>
           );
@@ -1054,40 +1596,55 @@ export function CameraScreen() {
       </View>
 
       <View style={[styles.shutterRow, isLandscape && styles.shutterColumn]}>
-        <View style={styles.thumbSlot}>
+        <Pressable
+          onPress={() => {
+            setCountdown((current) => cancelCountdown(current));
+            setRecentModalOpen(true);
+          }}
+          style={styles.thumbSlot}
+        >
           {thumbnailUri ? (
             <Image source={{ uri: thumbnailUri }} style={styles.thumbnail} />
           ) : (
             <View style={styles.thumbnailPlaceholder} />
           )}
-        </View>
+          {pendingCount > 0 || attentionCount > 0 ? (
+            <View
+              style={[
+                styles.queueBadge,
+                attentionCount > 0 ? styles.queueBadgeWarn : styles.queueBadgeActive,
+              ]}
+            >
+              <Text style={styles.queueBadgeText}>
+                {attentionCount > 0 ? '!' : pendingCount}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+
         <Pressable
-          onPress={() => void onCapture()}
+          onPress={onShutterPress}
           disabled={capturing}
           style={[styles.shutter, capturing && styles.shutterBusy]}
         >
-          <View style={styles.shutterInner} />
+          <View
+            style={[
+              styles.shutterInner,
+              countdown.active && styles.shutterCountdownInner,
+            ]}
+          />
         </Pressable>
+
         <Pressable
-          onPress={() => onSelectMode(mode === 'portrait' ? 'landscape' : 'portrait')}
-          style={styles.modeSwitch}
+          onPress={() => {
+            setCountdown((current) => cancelCountdown(current));
+            portraitHud.openPicker();
+          }}
+          style={styles.libraryBtn}
         >
-          <Text style={styles.modeSwitchText}>{mode === 'portrait' ? '风景' : '人像'}</Text>
+          <Text style={styles.libraryBtnText}>参考库</Text>
         </Pressable>
       </View>
-      {libraryDeniedMessage ? (
-        <View style={styles.libraryHintRow}>
-          <Text style={styles.libraryHint}>{libraryDeniedMessage}</Text>
-          {libraryNeedsSettings ? (
-            <Pressable
-              onPress={() => void Linking.openSettings()}
-              style={styles.librarySettingsBtn}
-            >
-              <Text style={styles.librarySettingsText}>打开系统设置</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
     </View>
   );
 
@@ -1109,18 +1666,53 @@ export function CameraScreen() {
           {controls}
         </>
       )}
-      <ReviewConfigModal
-        visible={reviewConfigOpen}
-        config={reviewConfig}
-        onClose={() => setReviewConfigOpen(false)}
-        onSave={(next) => {
-          void saveReviewConfig(next).then(() => {
-            setReviewConfig(next);
-            setReviewConfigOpen(false);
-            showBanner('点评设置已保存');
-          });
+
+      {referenceModal}
+
+      <RecentShotsModal
+        visible={recentModalOpen}
+        records={queueRecords}
+        resolveUri={resolveQueuedShotUri}
+        onRetry={(shotId) => {
+          const controller = queueControllerRef.current;
+          if (!controller) {
+            return;
+          }
+          void controller.retry(shotId).then(() => controller.drain())
+            .catch(() => showBanner('重试失败，请检查存储空间'));
         }}
+        onDiscard={(shotId) => {
+          const controller = queueControllerRef.current;
+          if (!controller) {
+            return;
+          }
+          void controller.discard(shotId).catch(() => showBanner('清理失败，请检查存储空间'));
+        }}
+        onOpenSettings={() => void Linking.openSettings()}
+        onClose={() => setRecentModalOpen(false)}
       />
+
+      <SettingsModal
+        visible={settingsModalOpen}
+        guideVisibility={guideVisibility}
+        onSelectGuideVisibility={(next) => {
+          setGuideVisibility(next);
+          void saveGuideVisibility(next);
+        }}
+        hapticsEnabled={hapticsEnabled}
+        onToggleHaptics={(next) => {
+          setHapticsEnabled(next);
+          void saveHapticsEnabled(next);
+        }}
+        landscapeTemplate={landscapeTemplate}
+        onSelectLandscapeTemplate={onSelectLandscapeTemplate}
+        diagnosticsVisible={diagnosticsVisible}
+        onToggleDiagnostics={setDiagnosticsVisible}
+        poseReady={unifiedVision.poseReady}
+        sceneReady={unifiedVision.sceneReady}
+        onClose={() => setSettingsModalOpen(false)}
+      />
+
       <ImportFlow
         visible={importOpen}
         onClose={() => setImportOpen(false)}
@@ -1179,54 +1771,7 @@ function FocusReticle({
   );
 }
 
-function PermissionMessage({
-  title,
-  body,
-  actionLabel,
-  onPress,
-}: {
-  title: string;
-  body: string;
-  actionLabel: string;
-  onPress: () => void;
-}) {
-  return (
-    <View style={styles.centered}>
-      <Text style={styles.permissionTitle}>{title}</Text>
-      <Text style={styles.permissionBody}>{body}</Text>
-      <Pressable onPress={onPress} style={styles.permissionButton}>
-        <Text style={styles.permissionButtonText}>{actionLabel}</Text>
-      </Pressable>
-      <StatusBar style="light" />
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  landscapeRefAnchor: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-  },
-  landscapeRefThumb: {
-    width: 54,
-    height: 72,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(245,245,245,0.55)',
-  },
-  landscapeRefClear: {
-    marginTop: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 10,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
-  landscapeRefClearText: {
-    color: '#F5F5F5',
-    fontSize: 11,
-    fontWeight: '600',
-  },
   root: {
     flex: 1,
     backgroundColor: '#000000',
@@ -1250,6 +1795,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   toolbarPortrait: {
     paddingBottom: 8,
@@ -1257,35 +1803,45 @@ const styles = StyleSheet.create({
   toolbarLandscape: {
     paddingBottom: 6,
   },
-  brand: {
-    color: '#F5F5F5',
-    fontSize: 16,
-    fontWeight: '600',
+  toolbarGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
-  modeBadge: {
-    color: '#F2C14E',
-    fontSize: 14,
+  statusCenter: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  smartBadge: {
+    color: '#D8D8D8',
+    fontSize: 11,
     fontWeight: '600',
   },
   lockBadge: {
-    color: '#F2C14E',
-    fontSize: 12,
-  },
-  landscapeTools: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    color: '#7DDC8A',
+    fontSize: 11,
+    fontWeight: '600',
   },
   toolChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 12,
     backgroundColor: '#1C1C1C',
+  },
+  toolChipActive: {
+    backgroundColor: '#F2C14E',
   },
   toolChipText: {
     color: '#F5F5F5',
     fontSize: 12,
     fontWeight: '600',
+  },
+  toolChipTextActive: {
+    color: '#111111',
+    fontWeight: '700',
   },
   preview: {
     flex: 1,
@@ -1300,34 +1856,136 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
     overflow: 'hidden',
   },
-  controls: {
-    backgroundColor: '#000000',
-  },
-  controlsPortrait: {
-    paddingTop: 12,
-    gap: 14,
-  },
-  controlsLandscape: {
-    width: 168,
-    justifyContent: 'center',
-    paddingVertical: 12,
-    gap: 18,
-  },
-  zoomRow: {
+  refOverlayHeader: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
     flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  refThumbWrap: {
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(245,245,245,0.55)',
+  },
+  refThumbImage: {
+    width: 46,
+    height: 62,
+  },
+  refControlsColumn: {
+    flex: 1,
+    gap: 6,
+  },
+  refControlsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  refChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,245,245,0.22)',
+  },
+  refChipActive: {
+    backgroundColor: '#F2C14E',
+    borderColor: '#F2C14E',
+  },
+  refChipText: {
+    color: '#F5F5F5',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  refChipTextActive: {
+    color: '#111111',
+  },
+  opacityChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+  },
+  opacityChipActive: {
+    backgroundColor: '#F2C14E',
+  },
+  opacityChipText: {
+    color: '#D8D8D8',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  opacityChipTextActive: {
+    color: '#111111',
+    fontWeight: '700',
+  },
+  sceneToastPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+  },
+  sceneToastText: {
+    color: '#F5F5F5',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  smartSeekingWrap: {
+    position: 'absolute',
+    bottom: 56,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+  },
+  smartSeekingText: {
+    color: '#F5F5F5',
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  countdownOverlay: {
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
   },
-  zoomColumn: {
-    flexDirection: 'column',
-    alignItems: 'center',
+  countdownNumber: {
+    color: '#F5F5F5',
+    fontSize: 78,
+    fontWeight: '700',
+  },
+  countdownCancel: {
+    color: '#F2C14E',
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  zoomOverlayBar: {
+    position: 'absolute',
+    bottom: 10,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
   },
   zoomChip: {
-    minWidth: 48,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: '#1C1C1C',
+    minWidth: 44,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.58)',
     alignItems: 'center',
   },
   zoomChipSelected: {
@@ -1335,11 +1993,107 @@ const styles = StyleSheet.create({
   },
   zoomChipText: {
     color: '#F5F5F5',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
   },
   zoomChipTextSelected: {
     color: '#111111',
+    fontWeight: '700',
+  },
+  controls: {
+    backgroundColor: '#000000',
+  },
+  controlsPortrait: {
+    paddingTop: 10,
+    gap: 12,
+  },
+  controlsLandscape: {
+    width: 176,
+    justifyContent: 'center',
+    paddingVertical: 12,
+    gap: 14,
+  },
+  planRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  planColumn: {
+    flexDirection: 'row',
+  },
+  arrowBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: '#1C1C1C',
+  },
+  arrowBtnText: {
+    color: '#F5F5F5',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  planPill: {
+    maxWidth: 190,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#1C1C1C',
+  },
+  planPillText: {
+    color: '#F5F5F5',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  planPillMuted: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: '#141414',
+  },
+  planPillMutedText: {
+    color: '#B8B8B8',
+    fontSize: 12,
+  },
+  miniActionChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: '#1C1C1C',
+  },
+  miniActionText: {
+    color: '#D8D8D8',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  miniActionTextActive: {
+    color: '#F2C14E',
+  },
+  modeRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  modeColumn: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  modeBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  modeBtnSelected: {
+    backgroundColor: '#1F1F1F',
+  },
+  modeBtnText: {
+    color: '#9A9A9A',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  modeBtnTextSelected: {
+    color: '#F2C14E',
   },
   shutterRow: {
     flexDirection: 'row',
@@ -1348,7 +2102,7 @@ const styles = StyleSheet.create({
   },
   shutterColumn: {
     flexDirection: 'column',
-    gap: 16,
+    gap: 14,
   },
   thumbSlot: {
     width: 52,
@@ -1369,6 +2123,28 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#1A1A1A',
   },
+  queueBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  queueBadgeActive: {
+    backgroundColor: '#F2C14E',
+  },
+  queueBadgeWarn: {
+    backgroundColor: '#E07A7A',
+  },
+  queueBadgeText: {
+    color: '#111111',
+    fontSize: 10,
+    fontWeight: '700',
+  },
   shutter: {
     width: 74,
     height: 74,
@@ -1387,42 +2163,20 @@ const styles = StyleSheet.create({
     borderRadius: 29,
     backgroundColor: '#F5F5F5',
   },
-  modeSwitch: {
-    minWidth: 52,
+  shutterCountdownInner: {
+    backgroundColor: '#F2C14E',
+  },
+  libraryBtn: {
+    minWidth: 58,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: 16,
     backgroundColor: '#1C1C1C',
     alignItems: 'center',
   },
-  modeSwitchText: {
+  libraryBtnText: {
     color: '#F5F5F5',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  libraryHintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingHorizontal: 8,
-  },
-  libraryHint: {
-    color: '#E0A0A0',
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  librarySettingsBtn: {
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#F2C14E',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  librarySettingsText: {
-    color: '#F2C14E',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
   },
   focusWrap: {
@@ -1460,11 +2214,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 16,
+    top: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: 'rgba(0,0,0,0.62)',
+    backgroundColor: 'rgba(0,0,0,0.68)',
   },
   bannerText: {
     color: '#F5F5F5',
@@ -1483,16 +2237,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
     marginBottom: 20,
-  },
-  permissionButton: {
-    backgroundColor: '#F2C14E',
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 18,
-  },
-  permissionButtonText: {
-    color: '#111111',
-    fontSize: 15,
-    fontWeight: '600',
   },
 });

@@ -18,11 +18,15 @@ function thumbsDirectory(): Directory {
   return new Directory(importedDirectory(), 'thumbs');
 }
 
-function resolveThumbUri(thumbUri: string, packDir: Directory): string {
-  if (thumbUri.startsWith('file://') || thumbUri.startsWith('content://')) {
-    return thumbUri;
+function overlaysDirectory(): Directory {
+  return new Directory(importedDirectory(), 'overlays');
+}
+
+function resolvePackAssetUri(assetUri: string, packDir: Directory): string {
+  if (assetUri.startsWith('file://') || assetUri.startsWith('content://')) {
+    return assetUri;
   }
-  const relative = thumbUri.replace(/^\.\//, '');
+  const relative = assetUri.replace(/^\.\//, '');
   const parts = relative.split('/').filter(Boolean);
   return new File(packDir, ...parts).uri;
 }
@@ -31,16 +35,28 @@ export function importedThumbRelativePath(id: string): string {
   return `thumbs/${id}.jpg`;
 }
 
-export async function ensureImportedDirectories(): Promise<{ packDir: Directory; thumbsDir: Directory }> {
+export function importedOverlayRelativePath(id: string): string {
+  return `overlays/${id}.jpg`;
+}
+
+export async function ensureImportedDirectories(): Promise<{
+  packDir: Directory;
+  thumbsDir: Directory;
+  overlaysDir: Directory;
+}> {
   const packDir = importedDirectory();
   const thumbsDir = thumbsDirectory();
+  const overlaysDir = overlaysDirectory();
   if (!packDir.exists) {
     packDir.create({ intermediates: true, idempotent: true });
   }
   if (!thumbsDir.exists) {
     thumbsDir.create({ intermediates: true, idempotent: true });
   }
-  return { packDir, thumbsDir };
+  if (!overlaysDir.exists) {
+    overlaysDir.create({ intermediates: true, idempotent: true });
+  }
+  return { packDir, thumbsDir, overlaysDir };
 }
 
 export async function loadImportedTemplates(): Promise<TemplateSpec[]> {
@@ -54,7 +70,8 @@ export async function loadImportedTemplates(): Promise<TemplateSpec[]> {
     return parsed.map((template) => ({
       ...template,
       source: 'user' as const,
-      thumbUri: resolveThumbUri(template.thumbUri, packDir),
+      thumbUri: resolvePackAssetUri(template.thumbUri, packDir),
+      ...(template.overlayUri ? { overlayUri: resolvePackAssetUri(template.overlayUri, packDir) } : {}),
     }));
   } catch (error) {
     if (error instanceof TemplateLoadError) {
@@ -75,6 +92,15 @@ export async function saveImportedTemplates(templates: TemplateSpec[]): Promise<
         : template.thumbUri.startsWith('thumbs/')
           ? template.thumbUri
           : importedThumbRelativePath(template.id),
+      ...(template.overlayUri
+        ? {
+            overlayUri: template.overlayUri.includes('/overlays/')
+              ? importedOverlayRelativePath(template.id)
+              : template.overlayUri.startsWith('overlays/')
+                ? template.overlayUri
+                : importedOverlayRelativePath(template.id),
+          }
+        : {}),
     }),
   );
   if (!jsonFile.exists) {
@@ -98,6 +124,57 @@ export async function appendImportedTemplates(incoming: TemplateSpec[]): Promise
   return loadImportedTemplates();
 }
 
+export async function deleteImportedTemplate(id: string): Promise<boolean> {
+  const current = await loadImportedTemplates();
+  const exists = current.some((item) => item.id === id);
+  if (!exists) {
+    return false;
+  }
+  const remaining = current.filter((item) => item.id !== id);
+  await saveImportedTemplates(remaining);
+  for (const file of [importedThumbFile(id), importedOverlayFile(id)]) {
+    try {
+      if (file.exists) {
+        file.delete();
+      }
+    } catch {
+      // 若删除文件失败，后续启动清理孤立文件兜底。
+    }
+  }
+  return true;
+}
+
+export async function cleanupOrphanImportedFiles(): Promise<void> {
+  const packDir = importedDirectory();
+  if (!packDir.exists) {
+    return;
+  }
+  const templates = await loadImportedTemplates();
+  const activeIds = new Set(templates.map((item) => item.id));
+  for (const dir of [thumbsDirectory(), overlaysDirectory()]) {
+    if (!dir.exists) {
+      continue;
+    }
+    for (const entry of dir.list()) {
+      if (!(entry instanceof File)) {
+        continue;
+      }
+      const stem = entry.name.replace(/\.jpg$/i, '');
+      if (!activeIds.has(stem)) {
+        try {
+          entry.delete();
+        } catch {
+          // 忽略孤立文件清理失败。
+        }
+      }
+    }
+  }
+}
+
 export function importedThumbFile(id: string): File {
   return new File(thumbsDirectory(), `${id}.jpg`);
+}
+
+export function importedOverlayFile(id: string): File {
+  return new File(overlaysDirectory(), `${id}.jpg`);
 }

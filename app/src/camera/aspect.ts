@@ -76,3 +76,39 @@ export function cropRectForAspect(
     height: Math.min(height, nextHeight),
   };
 }
+
+/**
+ * 判断当前取景画幅是否与参考图明显不一致（差异 ≥ 8%）；
+ * 若不一致则推荐最接近参考图的可用画幅档位，便于 1-tap 对齐构图比例。
+ */
+export function suggestAspectRatioForReference(
+  refWidth: number | undefined,
+  refHeight: number | undefined,
+  currentRatio: AspectRatioId,
+  isLandscape: boolean,
+): AspectRatioId | null {
+  if (!refWidth || !refHeight || !Number.isFinite(refWidth) || !Number.isFinite(refHeight)) {
+    return null;
+  }
+  if (refWidth <= 0 || refHeight <= 0) {
+    return null;
+  }
+  const refAspect = refWidth / refHeight;
+  const currentAspect = previewAspectValue(currentRatio, isLandscape);
+  if (Math.abs(refAspect - currentAspect) / currentAspect < 0.08) {
+    return null;
+  }
+
+  let bestCandidate: AspectRatioId = currentRatio;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const candidate of ASPECT_RATIOS) {
+    const candidateAspect = previewAspectValue(candidate, isLandscape);
+    const delta = Math.abs(candidateAspect - refAspect) / refAspect;
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      bestCandidate = candidate;
+    }
+  }
+
+  return bestCandidate === currentRatio ? null : bestCandidate;
+}

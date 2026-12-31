@@ -69,3 +69,10 @@ export function toggleHidden(prefs: TemplatePrefs, id: string): TemplatePrefs {
     hiddenIds: [...hidden],
   };
 }
+
+export function removeTemplateFromPrefs(prefs: TemplatePrefs, id: string): TemplatePrefs {
+  return {
+    pinnedIds: prefs.pinnedIds.filter((item) => item !== id),
+    hiddenIds: prefs.hiddenIds.filter((item) => item !== id),
+  };
+}

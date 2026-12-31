@@ -6,10 +6,14 @@ export function DiagnosticsHud({
   visible,
   diagnostics,
   visionActive,
+  sampleHz,
+  failures,
 }: {
   visible: boolean;
   diagnostics: VisionDiagnostics | null;
   visionActive: boolean;
+  sampleHz: number;
+  failures: number;
 }) {
   if (!visible) {
     return null;
@@ -23,7 +27,12 @@ export function DiagnosticsHud({
 
   return (
     <View pointerEvents="none" style={styles.wrap}>
-      <Text style={styles.line}>压测 {visionActive ? '识别中' : '已暂停'}</Text>
+      <Text style={styles.line}>
+        压测 {!visionActive ? '已暂停' : failures >= 3 ? '分析异常' : '运行中'}
+      </Text>
+      <Text style={styles.line}>
+        采样 {visionActive ? sampleHz.toFixed(1) : '0.0'} Hz · 已处理 {diagnostics?.processedFrames ?? 0} 帧
+      </Text>
       <Text style={styles.line}>
         姿势 {pose} ms · 场景 {scene} ms
       </Text>

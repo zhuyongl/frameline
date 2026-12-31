@@ -1,11 +1,10 @@
-const { withDangerousMod } = require('@expo/config-plugins');
+const { IOSConfig, withDangerousMod, withXcodeProject } = require('@expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
 const MODEL_FILES = [
   'pose_landmarker_full.task',
   'mobileclip_s0_vision.onnx',
-  'mobileclip_s0_vision.mlmodel',
   'composition_head.onnx',
   'pose_tower.onnx',
   'scene_proj.onnx',
@@ -43,15 +42,23 @@ function withFramelineModels(config) {
     },
   ]);
 
-  return withDangerousMod(withAndroid, [
-    'ios',
-    async (cfg) => {
-      const srcDir = path.join(cfg.modRequest.projectRoot, 'assets', 'models');
-      const destDir = path.join(cfg.modRequest.platformProjectRoot, 'frameline-models');
-      copyIfPresent(srcDir, destDir);
-      return cfg;
-    },
-  ]);
+  // iOS 仅挂载可选 Core ML 源文件。作为普通资源复制，Swift 端按原扩展名编译。
+  return withXcodeProject(withAndroid, (cfg) => {
+    const { projectRoot } = cfg.modRequest;
+    const name = 'mobileclip_s0_vision.mlmodel';
+    const source = path.join(projectRoot, 'assets', 'models', name);
+    if (!fs.existsSync(source)) return cfg;
+    const groupName = IOSConfig.XcodeUtils.getProjectName(projectRoot);
+    const bundledName = name + '.bin';
+    fs.copyFileSync(source, path.join(IOSConfig.Paths.getSourceRoot(projectRoot), bundledName));
+    const filepath = groupName + '/' + bundledName;
+    if (!cfg.modResults.hasFile(filepath)) {
+      cfg.modResults = IOSConfig.XcodeUtils.addResourceFileToGroup({
+        filepath, groupName, project: cfg.modResults, isBuildFile: true,
+      });
+    }
+    return cfg;
+  });
 }
 
 module.exports = withFramelineModels;

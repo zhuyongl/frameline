@@ -26,7 +26,7 @@ const templates = parseTemplateBundle(
 describe('IPoseRetriever ranking and lock', () => {
   it('ranks the source template first for its own scene embedding', async () => {
     const target = templates.find((item) => item.id === 'cafe-03');
-    assert.ok(target);
+    assert.ok(target?.bgEmbedding);
     const retriever = new ScenePoseRetriever(templates);
     const hits = await retriever.retrieve({
       sceneEmbedding: target.bgEmbedding,

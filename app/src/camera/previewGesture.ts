@@ -1,17 +1,15 @@
 export type LongPressAction = 'lock-ae-af' | 'clean-preview';
 
 /**
- * 长按对焦框附近仍锁定 AE/AF。
- * 已经出现对焦框后，长按空白处改为临时纯取景，避免悄悄拿掉原来的锁定能力。
+ * 无歧义手势规则（Phase 1）：
+ * 长按有效预览任意处始终锁定 AE/AF，避免对焦框 3.5 秒自动隐藏后导致手势含义漂移；
+ * 临时纯取景改由顶栏 👁 辅助线图标长按触发。
  */
-export function resolveLongPressAction(input: {
-  hasFocusReticle: boolean;
-  nearFocusReticle: boolean;
+export function resolveLongPressAction(_input?: {
+  hasFocusReticle?: boolean;
+  nearFocusReticle?: boolean;
 }): LongPressAction {
-  if (!input.hasFocusReticle || input.nearFocusReticle) {
-    return 'lock-ae-af';
-  }
-  return 'clean-preview';
+  return 'lock-ae-af';
 }
 
 export type GuideVisibility = 'full' | 'dim' | 'hidden';

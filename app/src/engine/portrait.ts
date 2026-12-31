@@ -317,7 +317,7 @@ export function evaluatePortraitStep2(
     comparedGroups,
     maxAngleDeg,
     arrows,
-    step: step('pose-adjust', `${worstLabel}再靠近虚线一点`, direction, false, 'STEP2_POSE'),
+    step: step('pose-adjust', `让对方${worstLabel}再靠近虚线一点`, direction, false, 'STEP2_POSE'),
   };
 }
 

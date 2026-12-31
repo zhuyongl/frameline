@@ -1,16 +1,13 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { CameraRef } from 'react-native-vision-camera';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { useHorizon } from '../camera/useHorizon';
+import type { HorizonState } from '../camera/useHorizon';
 import type { LockedSubjectPoint } from '../camera/types';
-import type { CaptureMode, IPoseRetriever, PoseRetrievalHit, TemplateSpec } from '../types';
+import type { IPoseRetriever, PoseRetrievalHit, TemplateSpec } from '../types';
 import { resolvePoseRetriever } from '../vision/trainedPoseRetriever';
 import { loadTrainedModelStatus, encodePoseTowerNative, projectSceneNative } from '../vision/nativeVision';
 import {
   INITIAL_SCENE_CHANGE_STATE,
-  SCENE_SAMPLE_MS,
-  SCENE_SEEK_SAMPLE_MS,
   canRefreshRecommendation,
   cosineSimilarity,
   stepSceneChange,
@@ -24,6 +21,8 @@ import {
   unlockTemplate,
   type TemplateLockState,
 } from '../vision/templateLock';
+import type { VisionDiagnostics } from './usePortraitVision';
+import { mirrorTemplateHorizontal } from './mirror';
 import { observeFromTap, observePerson } from './portrait';
 import {
   INITIAL_PORTRAIT_FSM,
@@ -31,8 +30,7 @@ import {
   type PortraitFsmOutput,
   type PortraitFsmState,
 } from './portraitFsm';
-import { usePortraitVision, type VisionDiagnostics } from './usePortraitVision';
-import { shouldRunPortraitVision } from '../vision/sampling';
+import type { UnifiedVisionState } from './useUnifiedVision';
 
 const STABLE_MS = 600;
 
@@ -85,31 +83,34 @@ const HIDDEN_VIEW: PortraitGuidanceView = {
 };
 
 export function usePortraitGuidance({
-  mode,
-  guidesEnabled,
-  appActive,
-  cameraRef,
-  cameraReady,
+  active,
+  vision,
+  horizon,
   currentZoom,
   lockedSubject,
   manualTemplateId,
   templates,
+  flippedHorizontal = false,
+  hapticsEnabled = true,
+  paused = false,
 }: {
-  mode: CaptureMode;
-  guidesEnabled: boolean;
-  appActive: boolean;
-  cameraRef: RefObject<CameraRef | null>;
-  cameraReady: boolean;
+  active: boolean;
+  vision: UnifiedVisionState;
+  horizon: HorizonState;
   currentZoom: number;
   lockedSubject: LockedSubjectPoint | null;
   manualTemplateId: string | null;
   templates: TemplateSpec[];
+  flippedHorizontal?: boolean;
+  hapticsEnabled?: boolean;
+  paused?: boolean;
 }): PortraitGuidanceView & {
   cycleTemplate: () => void;
   selectTemplate: (id: string) => void;
   reRecommend: () => void;
+  skipPose: () => void;
 } {
-  const enabled = shouldRunPortraitVision({ mode, guidesEnabled, appActive });
+  const enabled = active;
   const [retriever, setRetriever] = useState<IPoseRetriever>(() =>
     resolvePoseRetriever({ templates, trainedReady: false, native: null }),
   );
@@ -141,6 +142,10 @@ export function usePortraitGuidance({
       cancelled = true;
     };
   }, [enabled, templates]);
+  const autoTemplates = useMemo(
+    () => templates.filter((item) => !!item.bgEmbedding && !item.embeddingPending),
+    [templates],
+  );
   const templateById = useMemo(() => {
     const map = new Map<string, TemplateSpec>();
     for (const template of templates) {
@@ -148,7 +153,6 @@ export function usePortraitGuidance({
     }
     return map;
   }, [templates]);
-  const horizon = useHorizon(enabled);
   const [lock, setLock] = useState<TemplateLockState>(INITIAL_TEMPLATE_LOCK);
   const lockRef = useRef(lock);
   lockRef.current = lock;
@@ -165,15 +169,9 @@ export function usePortraitGuidance({
   const recommendModeRef = useRef(recommendMode);
   recommendModeRef.current = recommendMode;
   const [sceneToast, setSceneToast] = useState<string | null>(null);
-
-  const vision = usePortraitVision({
-    enabled,
-    cameraRef,
-    cameraReady,
-    wantSceneEmbedding: enabled && recommendMode === 'auto',
-    sceneIntervalMs: lock.lockedTemplateId ? SCENE_SAMPLE_MS : SCENE_SEEK_SAMPLE_MS,
-    lockedSubject,
-  });
+  const [skippedTemplateId, setSkippedTemplateId] = useState<string | null>(null);
+  const skippedTemplateIdRef = useRef<string | null>(null);
+  skippedTemplateIdRef.current = skippedTemplateId;
 
   const showSceneToast = (message: string) => {
     setSceneToast(message);
@@ -210,6 +208,8 @@ export function usePortraitGuidance({
       setRecommendMode('auto');
       setLock(INITIAL_TEMPLATE_LOCK);
       setSceneToast(null);
+      setSkippedTemplateId(null);
+      skippedTemplateIdRef.current = null;
       setView(HIDDEN_VIEW);
     }
   }, [enabled]);
@@ -224,27 +224,44 @@ export function usePortraitGuidance({
     }
     setRecommendMode('manual');
     setLock((current) => lockTemplate(current, template.id, [template.id], 'manual'));
+    setSkippedTemplateId(null);
+    skippedTemplateIdRef.current = null;
     fsmRef.current = INITIAL_PORTRAIT_FSM;
   }, [enabled, manualId, templateById]);
 
   const cycleTemplate = () => {
     setLock((current) => cycleLockedTemplate(current));
     captureBaseline(vision.sceneEmbedding);
+    setSkippedTemplateId(null);
+    skippedTemplateIdRef.current = null;
     fsmRef.current = INITIAL_PORTRAIT_FSM;
   };
 
   const selectTemplate = (id: string) => {
     setManualId(id);
     setRecommendMode('manual');
+    setSkippedTemplateId(null);
+    skippedTemplateIdRef.current = null;
   };
 
   const reRecommend = () => {
     setManualId(null);
     setRecommendMode('auto');
     setLock(unlockTemplate());
+    setSkippedTemplateId(null);
+    skippedTemplateIdRef.current = null;
     baselineEmbeddingRef.current = null;
     sceneChangeRef.current = INITIAL_SCENE_CHANGE_STATE;
     fsmRef.current = INITIAL_PORTRAIT_FSM;
+  };
+
+  const skipPose = () => {
+    const activeId = lockRef.current.lockedTemplateId;
+    if (!activeId) {
+      return;
+    }
+    skippedTemplateIdRef.current = activeId;
+    setSkippedTemplateId(activeId);
   };
 
   useEffect(() => {
@@ -277,11 +294,16 @@ export function usePortraitGuidance({
       captureBaseline(embedding);
       if (announce && previousId && previousId !== top.templateId) {
         fsmRef.current = INITIAL_PORTRAIT_FSM;
+        setSkippedTemplateId(null);
+        skippedTemplateIdRef.current = null;
         showSceneToast('已更新场景推荐');
       }
     };
 
     const tick = () => {
+      if (paused) {
+        return;
+      }
       const now = Date.now();
       const keypoints = vision.keypoints;
       const person =
@@ -335,12 +357,12 @@ export function usePortraitGuidance({
         !nextLock.lockedTemplateId &&
         stable &&
         !vision.sceneReady &&
-        templates[0]
+        autoTemplates[0]
       ) {
         nextLock = lockTemplate(
           nextLock,
-          templates[0].id,
-          templates.slice(0, 3).map((item) => item.id),
+          autoTemplates[0].id,
+          autoTemplates.slice(0, 3).map((item) => item.id),
           'auto',
         );
       }
@@ -391,9 +413,13 @@ export function usePortraitGuidance({
         setLock(nextLock);
       }
 
-      const template = nextLock.lockedTemplateId
+      const rawTemplate = nextLock.lockedTemplateId
         ? (templateById.get(nextLock.lockedTemplateId) ?? null)
         : null;
+      const template =
+        rawTemplate && flippedHorizontal ? mirrorTemplateHorizontal(rawTemplate) : rawTemplate;
+      const skipPoseActive =
+        rawTemplate != null && skippedTemplateIdRef.current === rawTemplate.id;
       const output = stepPortraitFsm(fsmRef.current, {
         enabled: true,
         now,
@@ -407,9 +433,10 @@ export function usePortraitGuidance({
         pitchDeg: horizon.pitchDeg,
         tooDark: vision.tooDark,
         headIntrusion: vision.headIntrusion,
+        skipPose: skipPoseActive,
       });
       fsmRef.current = output.state;
-      if (output.haptic) {
+      if (output.haptic && hapticsEnabled && !paused) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }
       const candidates = nextLock.candidateIds
@@ -436,19 +463,24 @@ export function usePortraitGuidance({
   }, [
     currentZoom,
     enabled,
+    flippedHorizontal,
+    hapticsEnabled,
     horizon.pitchDeg,
     horizon.reliable,
     horizon.rollDeg,
     horizon.shaking,
     lockedSubject,
+    paused,
     recommendMode,
     retriever,
     sceneToast,
+    skippedTemplateId,
     templateById,
     templates,
     vision.keypoints,
     vision.lastSceneAt,
     vision.poseReady,
+    autoTemplates,
     vision.sceneEmbedding,
     vision.sceneReady,
     vision.statusText,
@@ -464,5 +496,6 @@ export function usePortraitGuidance({
     cycleTemplate,
     selectTemplate,
     reRecommend,
+    skipPose,
   };
 }

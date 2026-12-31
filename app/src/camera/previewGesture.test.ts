@@ -8,7 +8,7 @@ import {
 } from './previewGesture';
 
 describe('preview long-press and guide visibility', () => {
-  it('keeps AE/AF lock when there is no reticle or the press is on the reticle', () => {
+  it('always locks AE/AF on preview long-press regardless of focus reticle state', () => {
     assert.equal(
       resolveLongPressAction({ hasFocusReticle: false, nearFocusReticle: false }),
       'lock-ae-af',
@@ -17,12 +17,9 @@ describe('preview long-press and guide visibility', () => {
       resolveLongPressAction({ hasFocusReticle: true, nearFocusReticle: true }),
       'lock-ae-af',
     );
-  });
-
-  it('uses a long-press on empty preview for a temporary clean viewfinder', () => {
     assert.equal(
       resolveLongPressAction({ hasFocusReticle: true, nearFocusReticle: false }),
-      'clean-preview',
+      'lock-ae-af',
     );
   });
 

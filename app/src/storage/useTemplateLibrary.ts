@@ -12,12 +12,17 @@ import {
 import {
   EMPTY_TEMPLATE_PREFS,
   loadTemplatePrefs,
+  removeTemplateFromPrefs,
   saveTemplatePrefs,
   toggleHidden,
   togglePinned,
   type TemplatePrefs,
 } from './templatePrefs';
-import { loadImportedTemplates } from '../import/persistImported';
+import {
+  cleanupOrphanImportedFiles,
+  deleteImportedTemplate,
+  loadImportedTemplates,
+} from '../import/persistImported';
 import { loadRuntimeUserPack } from './userPack';
 
 export function useTemplateLibrary() {
@@ -26,6 +31,7 @@ export function useTemplateLibrary() {
   const [ready, setReady] = useState(false);
 
   const reload = useCallback(async () => {
+    await cleanupOrphanImportedFiles();
     const [storedPrefs, runtimePack, imported] = await Promise.all([
       loadTemplatePrefs(),
       loadRuntimeUserPack(),
@@ -55,6 +61,20 @@ export function useTemplateLibrary() {
     await saveTemplatePrefs(next);
   }, []);
 
+  const deleteTemplate = useCallback(
+    async (id: string) => {
+      const removed = await deleteImportedTemplate(id);
+      if (!removed) {
+        return false;
+      }
+      const nextPrefs = removeTemplateFromPrefs(prefs, id);
+      await persist(nextPrefs);
+      await reload();
+      return true;
+    },
+    [persist, prefs, reload],
+  );
+
   return {
     ready,
     prefs,
@@ -64,5 +84,6 @@ export function useTemplateLibrary() {
     reload,
     pinTemplate: (id: string) => persist(togglePinned(prefs, id)),
     hideTemplate: (id: string) => persist(toggleHidden(prefs, id)),
+    deleteTemplate,
   };
 }

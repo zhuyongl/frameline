@@ -46,3 +46,16 @@ export function thumbSourceFor(template: TemplateSpec) {
   }
   return null;
 }
+
+export function overlaySourceFor(template: TemplateSpec): {
+  source: ReturnType<typeof thumbSourceFor>;
+  isLowResFallback: boolean;
+} {
+  if (
+    template.overlayUri &&
+    (template.overlayUri.startsWith('file://') || template.overlayUri.startsWith('content://'))
+  ) {
+    return { source: { uri: template.overlayUri }, isLowResFallback: false };
+  }
+  return { source: thumbSourceFor(template), isLowResFallback: true };
+}

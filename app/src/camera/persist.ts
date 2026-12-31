@@ -1,16 +1,50 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { LandscapeTemplateId } from '../engine/landscape';
-import type { CaptureMode } from '../types';
+import type { CaptureIntent, CaptureMode } from '../types';
 import { DEFAULT_ASPECT_RATIO, isAspectRatioId, type AspectRatioId } from './aspect';
+import { CAPTURE_INTENT_KEY, loadOrMigrateCaptureIntent } from './intentMigration';
 import type { GuideVisibility } from './previewGesture';
 
 const CAPTURE_MODE_KEY = 'frameline.captureMode';
 const LANDSCAPE_TEMPLATE_KEY = 'frameline.landscapeTemplate';
 const ASPECT_RATIO_KEY = 'frameline.aspectRatio';
 const GUIDE_VISIBILITY_KEY = 'frameline.guideVisibility';
+const HAPTICS_ENABLED_KEY = 'frameline.hapticsEnabled';
 const LANDSCAPE_TEMPLATES: LandscapeTemplateId[] = ['thirds', 'symmetry', 'golden', 'leading'];
 const GUIDE_VISIBILITIES: GuideVisibility[] = ['full', 'dim', 'hidden'];
+
+export async function loadCaptureIntent(): Promise<CaptureIntent> {
+  return loadOrMigrateCaptureIntent(AsyncStorage);
+}
+
+export async function saveCaptureIntent(intent: CaptureIntent): Promise<void> {
+  try {
+    await AsyncStorage.setItem(CAPTURE_INTENT_KEY, intent);
+    if (intent === 'portrait' || intent === 'landscape') {
+      await AsyncStorage.setItem(CAPTURE_MODE_KEY, intent);
+    }
+  } catch {
+    // 记住拍摄意图失败时不影响拍摄。
+  }
+}
+
+export async function loadHapticsEnabled(): Promise<boolean> {
+  try {
+    const value = await AsyncStorage.getItem(HAPTICS_ENABLED_KEY);
+    return value !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export async function saveHapticsEnabled(enabled: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(HAPTICS_ENABLED_KEY, enabled ? '1' : '0');
+  } catch {
+    // 记住触感开关失败时不影响拍摄。
+  }
+}
 
 export async function loadCaptureMode(): Promise<CaptureMode> {
   try {

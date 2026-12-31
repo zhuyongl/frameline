@@ -214,4 +214,45 @@ describe('portrait two-step state machine', () => {
     assert.equal(steady.state.pendingSince, 700);
     assert.equal(steady.haptic, false);
   });
+
+  it('skips step 2 quietly when skipPose is enabled and only re-enters on framing loss', () => {
+    const start = { ...INITIAL_PORTRAIT_FSM, phase: 'step2' as const, pendingSince: null };
+    const driftedPose = keypoints.map((pt, index) =>
+      index === 15 ? { ...pt, x: Math.min(1, pt.x + 0.4), y: Math.max(0, pt.y - 0.35) } : pt,
+    );
+    const skipped = stepPortraitFsm(start, {
+      ...alignedInput,
+      keypoints: driftedPose,
+      skipPose: true,
+      now: 100,
+    });
+    assert.equal(skipped.state.phase, 'clean');
+    assert.equal(skipped.haptic, false);
+    assert.equal(skipped.guidesVisible, false);
+
+    // 姿势继续变化不应拉回 step2。
+    const stillClean = stepPortraitFsm(skipped.state, {
+      ...alignedInput,
+      keypoints: driftedPose,
+      skipPose: true,
+      now: 100 + REALIGN_HOLD_MS + 200,
+    });
+    assert.equal(stillClean.state.phase, 'clean');
+
+    // 机位构图明显偏离时仍会回到 step1。
+    const lostFraming = { ...person, cx: person.cx + 0.3 };
+    const pendingBack = stepPortraitFsm(stillClean.state, {
+      ...alignedInput,
+      person: lostFraming,
+      skipPose: true,
+      now: 2000,
+    });
+    const backToStep1 = stepPortraitFsm(pendingBack.state, {
+      ...alignedInput,
+      person: lostFraming,
+      skipPose: true,
+      now: 2000 + REALIGN_HOLD_MS,
+    });
+    assert.equal(backToStep1.state.phase, 'step1');
+  });
 });

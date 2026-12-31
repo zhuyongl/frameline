@@ -1,0 +1,275 @@
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import type { GuideVisibility } from '../camera/previewGesture';
+import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
+
+const GUIDE_OPTIONS: Array<{ id: GuideVisibility; label: string }> = [
+  { id: 'full', label: '完整' },
+  { id: 'dim', label: '减弱' },
+  { id: 'hidden', label: '隐藏' },
+];
+
+export function SettingsModal({
+  visible,
+  guideVisibility,
+  onSelectGuideVisibility,
+  hapticsEnabled,
+  onToggleHaptics,
+  landscapeTemplate,
+  onSelectLandscapeTemplate,
+  diagnosticsVisible,
+  onToggleDiagnostics,
+  poseReady,
+  sceneReady,
+  onClose,
+}: {
+  visible: boolean;
+  guideVisibility: GuideVisibility;
+  onSelectGuideVisibility: (value: GuideVisibility) => void;
+  hapticsEnabled: boolean;
+  onToggleHaptics: (enabled: boolean) => void;
+  landscapeTemplate: LandscapeTemplateId;
+  onSelectLandscapeTemplate: (template: LandscapeTemplateId) => void;
+  diagnosticsVisible: boolean;
+  onToggleDiagnostics: (visible: boolean) => void;
+  poseReady: boolean;
+  sceneReady: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.mask}>
+        <View style={styles.card}>
+          <View style={styles.header}>
+            <Text style={styles.title}>取景与辅助设置</Text>
+            <Pressable onPress={onClose} style={styles.doneBtn}>
+              <Text style={styles.doneBtnText}>完成</Text>
+            </Pressable>
+          </View>
+
+          <ScrollView style={styles.body}>
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>辅助线显示</Text>
+              <View style={styles.chipRow}>
+                {GUIDE_OPTIONS.map((option) => {
+                  const selected = guideVisibility === option.id;
+                  return (
+                    <Pressable
+                      key={option.id}
+                      onPress={() => onSelectGuideVisibility(option.id)}
+                      style={[styles.chip, selected && styles.chipSelected]}
+                    >
+                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>风景主体构图模板</Text>
+              <View style={styles.chipRow}>
+                {LANDSCAPE_TEMPLATES.map((item) => {
+                  const selected = landscapeTemplate === item.id;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => onSelectLandscapeTemplate(item.id)}
+                      style={[styles.chip, selected && styles.chipSelected]}
+                    >
+                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.toggleTitle}>对齐轻触感反馈</Text>
+                <Text style={styles.toggleDesc}>机位与姿势进入达标区间时轻震提示（倒计时期间自动静默）</Text>
+              </View>
+              <Pressable
+                onPress={() => onToggleHaptics(!hapticsEnabled)}
+                style={[styles.switchPill, hapticsEnabled && styles.switchPillOn]}
+              >
+                <Text style={[styles.switchText, hapticsEnabled && styles.switchTextOn]}>
+                  {hapticsEnabled ? '开启' : '关闭'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.toggleTitle}>性能压测浮层</Text>
+                <Text style={styles.toggleDesc}>显示端侧推理耗时、自适应采样间隔与跳过/丢帧计数</Text>
+              </View>
+              <Pressable
+                onPress={() => onToggleDiagnostics(!diagnosticsVisible)}
+                style={[styles.switchPill, diagnosticsVisible && styles.switchPillOn]}
+              >
+                <Text style={[styles.switchText, diagnosticsVisible && styles.switchTextOn]}>
+                  {diagnosticsVisible ? '开启' : '关闭'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.statusBox}>
+              <Text style={styles.statusTitle}>端侧模型状态</Text>
+              <Text style={styles.statusLine}>
+                姿态识别 (MediaPipe): {poseReady ? '已就绪' : '待启动 / 使用手动点选兜底'}
+              </Text>
+              <Text style={styles.statusLine}>
+                场景匹配 (MobileCLIP): {sceneReady ? '已就绪' : '待启动 / 使用内置顺序推荐'}
+              </Text>
+              <Text style={styles.privacyNote}>
+                全离线本地运行：拍摄原图、参考模板与姿态识别均不经过网络传输。
+              </Text>
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  mask: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+    justifyContent: 'flex-end',
+  },
+  card: {
+    maxHeight: '78%',
+    backgroundColor: '#111111',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 16,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  title: {
+    color: '#F5F5F5',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  doneBtn: {
+    backgroundColor: '#F2C14E',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  doneBtnText: {
+    color: '#111111',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  body: {
+    flexGrow: 0,
+  },
+  section: {
+    marginBottom: 16,
+    gap: 8,
+  },
+  sectionLabel: {
+    color: '#D8D8D8',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 14,
+    backgroundColor: '#1C1C1C',
+  },
+  chipSelected: {
+    backgroundColor: '#F2C14E',
+  },
+  chipText: {
+    color: '#F5F5F5',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  chipTextSelected: {
+    color: '#111111',
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#202020',
+  },
+  toggleInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  toggleTitle: {
+    color: '#F5F5F5',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  toggleDesc: {
+    color: '#A0A0A0',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  switchPill: {
+    minWidth: 56,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: '#1C1C1C',
+    alignItems: 'center',
+  },
+  switchPillOn: {
+    backgroundColor: '#F2C14E',
+  },
+  switchText: {
+    color: '#D8D8D8',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  switchTextOn: {
+    color: '#111111',
+    fontWeight: '700',
+  },
+  statusBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#181818',
+    gap: 4,
+  },
+  statusTitle: {
+    color: '#F2C14E',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  statusLine: {
+    color: '#D8D8D8',
+    fontSize: 12,
+  },
+  privacyNote: {
+    marginTop: 6,
+    color: '#989898',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+});

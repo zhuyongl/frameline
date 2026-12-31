@@ -6,7 +6,7 @@ export interface ImportDraft {
   imageUri: string;
   thumbUri: string;
   poses: PoseKeypoint[][];
-  embedding: Float32Array;
+  embedding: Float32Array | null;
 }
 
 export function nextImportId(now = Date.now(), index = 0): string {
@@ -20,8 +20,11 @@ export function plausiblePoses(poses: PoseKeypoint[][]): PoseKeypoint[][] {
 export function buildPortraitTemplate(input: {
   id: string;
   thumbUri: string;
+  overlayUri?: string;
+  overlayWidth?: number;
+  overlayHeight?: number;
   keypoints: PoseKeypoint[];
-  embedding: Float32Array;
+  embedding: Float32Array | null;
 }): TemplateSpec {
   const { framing, framingSpec } = inferFraming(input.keypoints, 'portrait');
   return {
@@ -34,7 +37,11 @@ export function buildPortraitTemplate(input: {
     isPinned: false,
     isHidden: false,
     thumbUri: input.thumbUri,
+    ...(input.overlayUri ? { overlayUri: input.overlayUri } : {}),
+    ...(input.overlayWidth ? { overlayWidth: input.overlayWidth } : {}),
+    ...(input.overlayHeight ? { overlayHeight: input.overlayHeight } : {}),
     bgEmbedding: input.embedding,
+    ...(input.embedding ? {} : { embeddingPending: true }),
     framingSpec,
     poseSpec: {
       keypoints: input.keypoints,
@@ -46,7 +53,10 @@ export function buildPortraitTemplate(input: {
 export function buildLandscapeTemplate(input: {
   id: string;
   thumbUri: string;
-  embedding: Float32Array;
+  overlayUri?: string;
+  overlayWidth?: number;
+  overlayHeight?: number;
+  embedding: Float32Array | null;
 }): TemplateSpec {
   const { framing, framingSpec } = inferFraming(null, 'landscape');
   return {
@@ -59,7 +69,11 @@ export function buildLandscapeTemplate(input: {
     isPinned: false,
     isHidden: false,
     thumbUri: input.thumbUri,
+    ...(input.overlayUri ? { overlayUri: input.overlayUri } : {}),
+    ...(input.overlayWidth ? { overlayWidth: input.overlayWidth } : {}),
+    ...(input.overlayHeight ? { overlayHeight: input.overlayHeight } : {}),
     bgEmbedding: input.embedding,
+    ...(input.embedding ? {} : { embeddingPending: true }),
     framingSpec,
     poseSpec: null,
   };
@@ -76,7 +90,12 @@ export function serializeTemplateSpec(template: TemplateSpec): Record<string, un
     isPinned: template.isPinned,
     isHidden: template.isHidden,
     thumbUri: template.thumbUri,
-    bgEmbedding: Array.from(template.bgEmbedding),
+    ...(template.overlayUri ? { overlayUri: template.overlayUri } : {}),
+    ...(template.overlayWidth ? { overlayWidth: template.overlayWidth } : {}),
+    ...(template.overlayHeight ? { overlayHeight: template.overlayHeight } : {}),
+    ...(template.bgEmbedding
+      ? { bgEmbedding: Array.from(template.bgEmbedding) }
+      : { embeddingPending: true }),
     framingSpec: template.framingSpec,
     poseSpec: template.poseSpec,
   };

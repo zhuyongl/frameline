@@ -30,7 +30,7 @@ describe('IPoseRetriever trained fallback', () => {
     });
     assert.equal(retriever instanceof ScenePoseRetriever, true);
     const target = templates.find((item) => item.id === 'cafe-03');
-    assert.ok(target);
+    assert.ok(target?.bgEmbedding);
     const hits = await retriever.retrieve({ sceneEmbedding: target.bgEmbedding, topK: 3 });
     assert.equal(hits[0]?.templateId, 'cafe-03');
   });
@@ -53,7 +53,7 @@ describe('IPoseRetriever trained fallback', () => {
     });
     assert.equal(retriever.modelId, TRAINED_POSE_MODEL_ID);
     const hits = await retriever.retrieve({
-      sceneEmbedding: cafe.bgEmbedding,
+      sceneEmbedding: cafe.bgEmbedding!,
       topK: 2,
     });
     assert.equal(hits[0]?.templateId, 'cafe-03');
@@ -70,7 +70,7 @@ describe('IPoseRetriever trained fallback', () => {
       },
     });
     const target = templates[0];
-    assert.ok(target);
+    assert.ok(target?.bgEmbedding);
     const hits = await retriever.retrieve({ sceneEmbedding: target.bgEmbedding, topK: 1 });
     assert.equal(hits[0]?.templateId, target.id);
   });

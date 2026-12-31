@@ -28,7 +28,7 @@ const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
     right: 12,
-    bottom: 12,
+    bottom: 54,
     alignItems: 'center',
   },
   ring: {

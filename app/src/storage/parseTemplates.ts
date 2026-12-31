@@ -104,6 +104,10 @@ export function parseTemplateSpec(raw: unknown): TemplateSpec {
   if (typeof record.thumbUri !== 'string' || !record.thumbUri) {
     throw new TemplateLoadError(`${record.id} 缺少参考小图`);
   }
+  const pending = record.source === 'user' && record.embeddingPending === true;
+  if (record.embeddingPending === true && (!pending || record.bgEmbedding != null)) {
+    throw new TemplateLoadError(`${record.id} 场景向量状态冲突`);
+  }
   const framingRaw = record.framingSpec;
   if (!framingRaw || typeof framingRaw !== 'object') {
     throw new TemplateLoadError(`${record.id} 缺少构图参数`);
@@ -111,6 +115,16 @@ export function parseTemplateSpec(raw: unknown): TemplateSpec {
   const framing = framingRaw as Record<string, unknown>;
   const poseSpec =
     record.mode === 'landscape' ? null : parsePoseSpec(record.poseSpec, record.id);
+
+  const overlayUri = typeof record.overlayUri === 'string' && record.overlayUri ? record.overlayUri : undefined;
+  const overlayWidth =
+    typeof record.overlayWidth === 'number' && Number.isFinite(record.overlayWidth) && record.overlayWidth > 0
+      ? record.overlayWidth
+      : undefined;
+  const overlayHeight =
+    typeof record.overlayHeight === 'number' && Number.isFinite(record.overlayHeight) && record.overlayHeight > 0
+      ? record.overlayHeight
+      : undefined;
 
   return {
     id: record.id,
@@ -122,7 +136,11 @@ export function parseTemplateSpec(raw: unknown): TemplateSpec {
     isPinned: Boolean(record.isPinned),
     isHidden: Boolean(record.isHidden),
     thumbUri: record.thumbUri,
-    bgEmbedding: parseEmbedding(record.bgEmbedding, record.id),
+    ...(overlayUri ? { overlayUri } : {}),
+    ...(overlayWidth ? { overlayWidth } : {}),
+    ...(overlayHeight ? { overlayHeight } : {}),
+    bgEmbedding: pending ? null : parseEmbedding(record.bgEmbedding, record.id),
+    ...(pending ? { embeddingPending: true } : {}),
     framingSpec: {
       cx: asFiniteNumber(framing.cx, `${record.id}.cx`),
       cy: asFiniteNumber(framing.cy, `${record.id}.cy`),

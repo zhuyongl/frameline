@@ -11,11 +11,12 @@
     "ios": "expo start --dev-client",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/camera/horizon.test.ts src/camera/aspect.test.ts src/camera/libraryPermission.test.ts src/camera/previewGesture.test.ts src/engine/hysteresis.test.ts src/engine/landscape.test.ts src/engine/landscapeFsm.test.ts src/engine/landscapeAdvice.test.ts src/engine/portrait.test.ts src/engine/portraitFsm.test.ts src/engine/portraitPitch.test.ts src/engine/portraitWarnings.test.ts src/storage/parseTemplates.test.ts src/storage/templateLibrary.test.ts src/services/reviewClient.test.ts src/vision/frameStats.test.ts src/vision/poseSelect.test.ts src/vision/poseRetriever.test.ts src/vision/sceneChange.test.ts src/vision/sampling.test.ts src/import/geometry.test.ts src/vision/compositionScorer.test.ts src/vision/trainedPoseRetriever.test.ts",
+    "test": "tsx --test src/camera/horizon.test.ts src/camera/aspect.test.ts src/camera/libraryPermission.test.ts src/camera/intentMigration.test.ts src/camera/countdown.test.ts src/camera/captureQueueCore.test.ts src/camera/previewGesture.test.ts src/engine/hysteresis.test.ts src/engine/landscape.test.ts src/engine/landscapeFsm.test.ts src/engine/landscapeAdvice.test.ts src/engine/portrait.test.ts src/engine/portraitFsm.test.ts src/engine/portraitPitch.test.ts src/engine/portraitWarnings.test.ts src/engine/mirror.test.ts src/engine/smartRoute.test.ts src/storage/parseTemplates.test.ts src/storage/templateLibrary.test.ts src/vision/frameStats.test.ts src/vision/frameScheduler.test.ts src/vision/poseSelect.test.ts src/vision/poseRetriever.test.ts src/vision/sceneChange.test.ts src/vision/sampling.test.ts src/import/geometry.test.ts src/vision/compositionScorer.test.ts src/vision/trainedPoseRetriever.test.ts",
     "fetch-models": "node scripts/fetch-models.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native/metro-config": "0.88.2",
     "@shopify/react-native-skia": "2.14.0",
     "babel-preset-expo": "~58.0.0",
     "expo": "~58.1.5",
@@ -33,7 +34,9 @@
     "react-native-nitro-image": "^0.15.2",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-safe-area-context": "~5.11.1",
-    "react-native-vision-camera": "^5.2.5"
+    "react-native-vision-camera": "5.2.5",
+    "react-native-vision-camera-worklets": "5.2.5",
+    "react-native-worklets": "0.13.3"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
