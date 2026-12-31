@@ -1,12 +1,12 @@
 # 定格线 v1.0 · A/B 对照实验（Google Colab）
 
-**已实现**。本目录现有代码覆盖 A 构图打分与 B 场景到姿势双塔对照实验。v1.0 正式版采用「修复后的几何规则 + Phase 2 预训练轻量候选框构图模型（GAIC/CACNet ONNX）」，自训多任务路线 D 与蒸馏已拆至 v1.5+ 进阶研究线，详见 [进阶模型训练手册](../../docs/MODEL_TRAINING.md) 与[精简开发计划](../../docs/OPTIMIZATION_PLAN.md)。
+本目录已有 A 构图打分与 B 场景到姿势双塔对照脚本。Phase 0 已加入来源量纲、同源分组和独立留出评估。v1.0 以几何规则为基础，Phase 2 评估 CACNet / GAIC，未通过则保留规则与手动参考。GAICD 轻量自训留到 v1.5，路线 D 与蒸馏按需研究。详见[模型训练手册](../../docs/MODEL_TRAINING.md)与[开发计划](../../docs/OPTIMIZATION_PLAN.md)。
 
 **没有把任何训练权重提交进仓库。** 如果手机里没有 `composition_head.onnx` / `pose_tower.onnx`，App 继续使用规则构图分。场景编码器可用时采用 MobileCLIP 点积检索，否则保留手选模板。
 
-**待修复与进阶规划**。Phase 0 修正 A/B 的评分量纲、分组与独立评估泄漏；v1.5+ 再按需在 `tools/training/route_d/` 下建设候选框微调与可选蒸馏管线。已有 A/B 模型与候选框构图模型的图像输入不兼容，模型文件版本和 App 发布号分别记录。
+**进阶规划**。v1.5+ 再按需在 `tools/training/route_d/` 下建设候选框微调与可选蒸馏管线。已有 A/B 模型与候选框构图模型的图像输入不兼容，模型文件版本和 App 发布号分别记录。
 
-**使用限制**　下列命令用于复现已有实验。正式对照前先完成[阶段 0 的标签与切分审计](../../docs/OPTIMIZATION_PLAN.md#stage-0)。仅在允许外部处理的情况下将数据上传 Colab。
+**使用限制**　下列命令用于复现已有实验。正式对照前须按下方[分组清单](#groups)准备来源量纲与分组 CSV，且仅在允许外部处理的情况下将数据上传 Colab。
 
 ## 手机怎么加载
 
@@ -32,11 +32,10 @@ iOS 当前没有接入这套 ONNX 加载路径。保留 Apple Vision，按 Core 
 
 1. 打开 [Google Colab](https://colab.research.google.com/)，新建笔记本，运行时选 **T4 GPU**。
 2. 上传或 clone 本仓库。
-3. 安装依赖：
+3. 增量补装缺失依赖（保留 Colab 预装的 CUDA 版 PyTorch；本地或干净云主机可使用 `pip install -r tools/training/requirements-colab.txt -r tools/requirements.txt`）：
 
 ```python
-!pip install -r tools/training/requirements-colab.txt
-!pip install -r tools/requirements.txt
+%pip install -q onnx onnxruntime onnxscript mediapipe tqdm
 ```
 
 也可以直接打开：
@@ -44,18 +43,37 @@ iOS 当前没有接入这套 ONNX 加载路径。保留 Apple Vision，按 Core 
 - `tools/training/notebooks/route_a_colab.ipynb`
 - `tools/training/notebooks/route_b_colab.ipynb`
 
+<a id="groups"></a>
+
+## A/B 共用分组清单
+
+每路单独准备一份 UTF-8 的 `groups.csv`。下面仅示意列格式，真实评估需要更多样本。文件名使用图片目录下的相对路径，含扩展名。清单与目录必须一一对应。旧 JSON 没有分组信息，需从源图重新编码。
+
+```csv
+filename,sample_id,group_id,split,origin_id,session_id,duplicate_id,positive_id
+beach/1.jpg,p1,g1,train,img1,s1,d1,standing
+beach/1-crop.jpg,p2,g1,train,img1,s1,d1,standing
+park/1.jpg,p3,g2,train,img2,s2,,sitting
+cafe/1.jpg,p4,g3,val,img3,s3,,leaning
+```
+
+- 必填 `filename,sample_id,group_id`。样本 ID 唯一。把同一原图的裁剪、同次会话、连拍及近重复图片提前归入同组。可用 `origin_id,session_id,duplicate_id` 补充来源信息，程序检查这些标识以及文件内容散列是否跨组。不同压缩版本和相似画面需自行归组。
+- `split` 要么全填 `train` 或 `val`，要么全部留空，由脚本使用固定种子按组留出约 15%。正式对照建议固定划分。封存测试图另存，不放进此目录。缺分或未检出姿势的行跳过，不重分剩余样本。
+- B 可用 `positive_id` 标记可互换的正确姿势集合。留空时只有对应行算正例。同源分组不自动等于正例。训练集中至少两个不同正例类别，验证集至少 4 个候选且有不同类别。A 计算相关系数至少要有两条留出评分，评估时还要检查分数分布与独立组数量。
+
 ## 路线 A：构图美学打分头
 
 当前脚本在 MobileCLIP-S0 的 512 维向量上训练 MLP。真实样本分支使用 Smooth L1，成对排序目前只在演示分支中启用。
 
 1. 下载 CADB 或自备打分照片，放到例如 `/content/cadb/images`。
-2. 准备 `filename,score` 两列，提前按整个数据集的范围统一为 0～1。逐项核对文件名唯一且无漏标。现有编码脚本可能将 1～5 分制的最低分视为满分，并给缺失项填 0.7。
+2. 准备 `filename,score` 两列与分组清单。原始 1～5 分指定 `--score-scale 1-5`，统一按 `(s-1)/4` 转换。已归一化则传 `--score-scale 0-1`。不同量纲分开编码。漏标和空分会提示并跳过，重名、非有限值或越界评分会报错。
 3. 编码向量：
 
 ```bash
 python tools/training/route_a/encode_cadb.py \
   --images /content/cadb/images \
-  --scores /content/cadb/scores.csv \
+  --scores /content/cadb/scores.csv --score-scale 1-5 \
+  --manifest /content/cadb/groups.csv \
   --output /content/embeddings.json
 ```
 
@@ -81,10 +99,10 @@ python -m training.route_a.train --demo --epochs 2 --output /tmp/route_a
 
 ## 路线 B：场景 → 姿势双塔检索
 
-当前提取脚本编码整张照片，尚未移除人物。左塔投影场景向量，右塔编码 33 点姿势，使用单正样本 InfoNCE。建议先验证场景检索与重排能否满足需求。
+当前提取脚本编码整张照片，尚未移除人物。左塔投影场景向量，右塔编码 33 点姿势，训练时对同批正例均分目标概率。建议先验证场景检索与重排能否满足需求。
 
 ```bash
-python tools/training/route_b/extract_pairs.py --input /content/my_portraits --output /content/pairs.json
+python tools/training/route_b/extract_pairs.py --input /content/my_portraits --manifest /content/my_portraits/groups.csv --output /content/pairs.json
 cd tools
 python -m training.route_b.train --pairs /content/pairs.json --output /content/route_b
 python -m training.route_b.export \
@@ -100,7 +118,7 @@ cd tools
 python -m training.route_b.train --demo --epochs 2 --output /tmp/route_b
 ```
 
-当前 Recall@3 在训练样本上计算，仅用于检查拟合。真实效果需要分组留出和多答案标注，见[检索评估方案](../../docs/MODEL_TRAINING.md#baselines)。
+仅在留出集内用场景向量检索姿势。Hit@3 是前三名命中至少一个正例的查询占比。Recall@3 是每条查询找回的正例占比的平均值。两者在每个查询只有一个正例时相等。报告同时记录训练、验证对数及验证正例类别数。见[检索评估方案](../../docs/MODEL_TRAINING.md#baselines)。
 
 ## 本地单测
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Modal,
   Pressable,
   StyleSheet,
@@ -10,7 +11,7 @@ import {
 } from 'react-native';
 
 import { personBox } from '../import/geometry';
-import { pickGalleryPhotos } from '../import/pickPhotos';
+import { GalleryPermissionError, pickGalleryPhotos } from '../import/pickPhotos';
 import {
   analyzeGalleryPhoto,
   commitLandscapeImport,
@@ -32,6 +33,7 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
   const [queue, setQueue] = useState<AnalyzedPhoto[]>([]);
   const [importedCount, setImportedCount] = useState(0);
   const [landscapeCount, setLandscapeCount] = useState(0);
+  const [needsSettings, setNeedsSettings] = useState(false);
 
   const boxes = useMemo(() => {
     if (!pending) {
@@ -49,6 +51,7 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
     setQueue([]);
     setImportedCount(0);
     setLandscapeCount(0);
+    setNeedsSettings(false);
   };
 
   const finish = (portraitAdded: number, landscapeAdded: number) => {
@@ -96,6 +99,7 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
 
   const startImport = async () => {
     setBusy(true);
+    setNeedsSettings(false);
     setStatus('正在打开相册…');
     try {
       const photos = await pickGalleryPhotos();
@@ -113,6 +117,7 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
       await continueQueue(analyzed, 0, 0);
     } catch (error) {
       setBusy(false);
+      setNeedsSettings(error instanceof GalleryPermissionError && error.needsSettings);
       setStatus(error instanceof Error ? error.message : '导入失败，请再试一次');
     }
   };
@@ -186,6 +191,15 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
           ) : null}
 
           {busy ? <ActivityIndicator color="#F2C14E" style={styles.spinner} /> : null}
+
+          {needsSettings && !pending && !busy ? (
+            <Pressable
+              onPress={() => void Linking.openSettings()}
+              style={styles.secondary}
+            >
+              <Text style={styles.secondaryText}>打开系统设置</Text>
+            </Pressable>
+          ) : null}
 
           {!pending && !busy ? (
             <Pressable onPress={() => void startImport()} style={styles.primary}>

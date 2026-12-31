@@ -4,20 +4,20 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 
 ## 当前实现与待办
 
-| 目录 | 当前已实现（`7453973`） | v1.0 剩余工作 |
+| 目录 | 当前已实现（Phase 0） | v1.0 剩余工作 |
 | --- | --- | --- |
-| [camera](src/camera/) | VisionCamera v5 预览、焦段、画幅、对焦曝光、拍照与写相册 | Phase 0～1：去掉挂载期相册弹窗；分离快门与后台保存队列、加 3s/10s 倒计时 |
+| [camera](src/camera/) | VisionCamera v5 预览、焦段、画幅、对焦曝光、拍照与写相册，按需申请相册权限 | Phase 1 分离快门与后台保存队列、加 3s/10s 倒计时 |
 | [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | Android MediaPipe + MobileCLIP + A/B 可选模型；iOS Apple Vision 映射 | Phase 1～2：内存帧通道、`lite` 实时姿态、清理 iOS 无效下载、接入预训练构图模型（GAIC/CACNet ONNX）并评估双端统一 ONNX |
-| [engine](src/engine/) | 人像两步引导、风景规则与滞回基础 | Phase 0～1：修滞回重叠与零关节卡死、合并统一采样器、智能模式分流、水平镜像坐标变换 |
+| [engine](src/engine/) | 人像两步引导、风景规则、分项滞回与零关节退出 | Phase 1 合并统一采样器、智能模式分流、水平镜像坐标变换 |
 | [overlay](src/overlay/) | 水平线、虚线轮廓、模板选择、参考小图 | Phase 1：精简 3 层底栏、顶栏辅助线/倒计时、参考原图半透明叠影、轮廓低透明常驻与 Skia 双层描边 |
 | [storage](src/storage/) 与 [import](src/import/) | JSON 模板包、相册导入（多人选人/无人转风景）与偏好存储 | Phase 2：补齐 28 张模板景别、支持缺场景模型纯手动参考入库 |
 | [services](src/services/) | OpenAI 兼容接口按需单帧点评 | Phase 2：发送前确认单帧、取消隔离与 API Key 安全存储 |
 | [types](src/types/) | `TemplateSpec`、引导状态与 A/B 适配器类型 | Phase 1～2：扩展三模式意图、参考叠加状态与 `IFramingEvaluator` |
 
-### 当前操作（基线 `7453973`）
+### 当前操作（Phase 0）
 
 - **相机**：支持设备可用的 `0.5× / 1× / 2× / 3×` 焦段与 `4:3 / 3:4 / 16:9 / 1:1` 画幅；支持点按对焦、拖动调曝光、长按锁 AE/AF、辅助线显隐切换，辅助层不写入系统相册照片。
-- **风景与人像**：风景提供水平线、三分/对称/黄金/引导线、主体点选与焦段建议；人像提供 28 张内置模板、自动推荐、先构图后姿势与裁切提醒（滞回与 `cafe-03` 零关节问题将在 Phase 0 修复）。
+- **风景与人像**：风景提供水平线、三分/对称/黄金/引导线、主体点选与焦段建议；人像提供 28 张内置模板、自动推荐、先构图后姿势与裁切提醒，无可比关节时提示「仅参考构图」。
 - **导入**：从相册选图，合照可点选主角，无人照转为风景参考；也可加载[个人离线模板包](assets/templates/user/README.md)。
 - **点评与诊断**：长按顶部入口配置 OpenAI 兼容点评服务，点按发送单帧（Phase 2 补发送前确认）；长按顶部「定格线」可打开采样耗时与丢帧诊断条。
 

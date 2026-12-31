@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .dataset import load_embedding_json, make_demo_samples, split_indices
+from .dataset import load_embedding_json, make_demo_samples, demo_split
 from .model import CompositionHead
 from ..common.metrics import pearson, spearman
 
@@ -38,15 +38,20 @@ def main() -> None:
 
     if args.demo:
         embeddings, scores, pair_index = make_demo_samples()
+        train_ids, val_ids = demo_split(pair_index)
+        # 只让训练组的正样本驱动排序损失，另一半由同组索引取回。
+        half = len(pair_index)
+        good_ids = np.asarray([i for i in train_ids if i < half])
+        bad_ids = good_ids + half
         print("使用合成演示样本，仅验证训练与导出通路，不能当作真实指标。")
     elif args.embeddings:
-        embeddings, scores = load_embedding_json(args.embeddings)
-        pair_index = np.arange(len(scores) // 2)
+        embeddings, scores, train_ids, val_ids = load_embedding_json(args.embeddings)
         print(f"加载 {len(scores)} 条真实/自备样本。")
     else:
         raise SystemExit("请提供 --embeddings，或使用 --demo 做通路检查。")
 
-    train_ids, val_ids = split_indices(len(scores))
+    if len(val_ids) < 2:
+        raise ValueError("相关系数至少需要两条独立留出样本")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = CompositionHead(embeddings.shape[1]).to(device)
     optim = torch.optim.Adam(model.parameters(), lr=args.lr)
@@ -55,6 +60,10 @@ def main() -> None:
     x_train = torch.tensor(embeddings[train_ids], dtype=torch.float32)
     y_train = torch.tensor(scores[train_ids], dtype=torch.float32)
     loader = DataLoader(TensorDataset(x_train, y_train), batch_size=args.batch_size, shuffle=True)
+
+    if args.demo:
+        good = torch.tensor(embeddings[good_ids], dtype=torch.float32, device=device)
+        bad = torch.tensor(embeddings[bad_ids], dtype=torch.float32, device=device)
 
     for epoch in range(args.epochs):
         model.train()
@@ -65,9 +74,6 @@ def main() -> None:
             pred = model(batch_x)
             loss = smooth_l1(pred, batch_y)
             if args.demo:
-                half = embeddings.shape[0] // 2
-                good = torch.tensor(embeddings[pair_index], dtype=torch.float32, device=device)
-                bad = torch.tensor(embeddings[pair_index + half], dtype=torch.float32, device=device)
                 loss = loss + pairwise_ranking_loss(model(good), model(bad))
             optim.zero_grad()
             loss.backward()
@@ -81,6 +87,7 @@ def main() -> None:
         pred = model(val_x).cpu().numpy()
     metrics = {
         "samples": int(len(scores)),
+        "train_samples": len(train_ids),
         "val_samples": int(len(val_ids)),
         "srcc": float(spearman(pred.tolist(), scores[val_ids].tolist())),
         "plcc": float(pearson(pred.tolist(), scores[val_ids].tolist())),

@@ -1,6 +1,6 @@
 # 定格线（FrameLine）· v1.0 精简开发与验收计划
 
-> **目标与定位**：单人自用 + 开源展示，最快交付一台出门真正好用的离线引导相机 v1.0。代码基线为 `7453973`。本文维护[功能现状](#status)、[4 阶段路线图](#roadmap)、[已复现基线问题](#evidence)与[真机验收清单](#release)。
+> **目标与定位**：单人自用 + 开源展示，最快交付一台出门真正好用的离线引导相机 v1.0。以 `5d14bfb` 为修复前基线，当前工作区已完成 Phase 0 代码与本地回归，真机验收待做。本文维护[功能现状](#status)、[4 阶段路线图](#roadmap)、[已复现基线问题](#evidence)与[真机验收清单](#release)。
 >
 > **核心策略调整**：将「自训端侧路线 D 模型、大规模人工标注与 ShutterMuse 知识蒸馏」从 v1.0 拆出至 **v1.5 / v2.0 独立研究线**（详见 [MODEL_TRAINING.md](MODEL_TRAINING.md)）。v1.0 采用 **修复后的几何规则 + 现成预训练构图裁剪模型（GAIC/CACNet ONNX）+ MediaPipe/Vision + MobileCLIP + 高体感手机交互（参考原图叠影、姿势镜像翻转、倒计时）**，用最高性价比完成上线。
 
@@ -12,16 +12,16 @@
 
 | 功能 | 当前状态与实现依据 | v1.0 剩余工作 | 阶段 |
 | --- | --- | --- | --- |
-| 基础相机与权限 | 已实现预览、焦段、四画幅、曝光、干净保存；但 [CameraScreen.tsx](../app/src/camera/CameraScreen.tsx) 挂载即请求相册权限 | 去掉启动时相册弹窗，改为保存/导入按需请求；补 3s/10s 倒计时 | Phase 0～1 |
+| 基础相机与权限 | 已实现预览、焦段、四画幅、曝光、干净保存。[相机](../app/src/camera/CameraScreen.tsx)与[导入](../app/src/import/pickPhotos.ts)按操作检查相册权限 | 真机确认全新安装和拒权路径，补 3s/10s 倒计时 | Phase 0～1 |
 | 连续拍摄与保存队列 | 部分实现，当前 `capturingRef` 覆盖拍照+裁剪+写相册 | 快门与后台有界保存队列解耦，支持连拍、状态反馈、失败重试与重启恢复 | Phase 1 |
-| 人像引导与帮拍体验 | 部分实现。[portraitFsm.ts](../app/src/engine/portraitFsm.ts) 存在滞回重叠，`cafe-03` 无可比关节卡死 | 修滞回与零关节退出；轮廓低透明常驻 + 口令化文案 + 一键水平镜像翻转 + Skia 双层描边 | Phase 0～1 |
+| 人像引导与帮拍体验 | 部分实现。[portraitFsm.ts](../app/src/engine/portraitFsm.ts) 已按原始偏差判断滞回，零关节可退出 | 轮廓低透明常驻 + 口令化文案 + 一键水平镜像翻转 + Skia 双层描边 | Phase 0～1 |
 | 三模式与精简布局 | 待开发，当前仅人像/风景，底部控件偏多 | 上线 `智能 / 人像 / 风景` 三模式；参考库挪至快门右侧，辅助线挪至顶栏；长按预览统一为锁 AE/AF | Phase 1 |
 | 参考复刻与导入 | 已实现内置 28 张模板、个人包、相册导入与合影选人；缺场景模型阻断导入 | Phase 1 上线**参考原图半透明叠影（Ghost Overlay + 透明度滑条 + 按住对比）**；Phase 2 支持缺模型纯手动参考入库与补齐 28 张模板景别 | Phase 1～2 |
 | 实时性能与内存帧 | 部分实现，三处各自 `takeSnapshot()` 落盘 JPEG；Android 实时加载 `full` 姿态模型 | 合并统一采样器，启用 VisionCamera v5 内存帧（保留快照回退）；Android 实时切 `pose_landmarker_lite.task` | Phase 1 |
 | 预训练构图增强 | 待开发（原路线 D 拆出 v1.0） | 接入公开预训练轻量候选框构图模型（GAIC/CACNet 导 ONNX），输出「保持/建议微调区域」；切头由几何规则兜底 | Phase 2 |
 | 拍后查看与深度点评 | 部分实现，已有缩略图与主动单帧请求 | 补保存状态/重试；深度点评增加发送前确认、取消，API Key 迁入系统安全存储 | Phase 1～2 |
 | 双端平台与推理栈 | Android 支持 MediaPipe + ONNX；iOS 用 Apple Vision，但 [FramelineVisionModule.swift](../app/modules/frameline-vision/ios/FramelineVisionModule.swift) 存在无效下载且缺场景模型 | Android 主力跑通；Phase 1 清理 iOS 无效下载并完成 EAS 基础构建冒烟；Phase 2 评估双端统一 ONNX Runtime Mobile（CoreML EP） | Phase 1～3 |
-| A/B 既有脚本修复 | 已有 Colab 脚本，但存在 1～5 分量纲与训练内评估泄漏 bug | 修复 `encode_cadb.py` 与 `route_b` 评估 bug，留作干净对照（不阻塞 v1.0 手机端） | Phase 0 |
+| A/B 训练脚本 | 已支持来源量纲、同源分组、独立留出和多正例指标 | 真实数据按[分组清单](../tools/training/README.md#groups)重新提取和评估，保留为对照 | Phase 0 |
 | 路线 D 自训、蒸馏、动作头、语音/连拍 | 仅设计，已从 v1.0 剥离 | 归入 v1.5 / v2.0 独立研究线，详见 [MODEL_TRAINING.md](MODEL_TRAINING.md) | v1.5+ |
 
 <a id="roadmap"></a>
@@ -37,9 +37,9 @@
 
 <a id="evidence"></a>
 
-## 二、已复现的基线问题（来自代码实测 `7453973`）
+## 二、已复现的基线问题（历史实测 `7453973`，源码定位按 `5d14bfb`）
 
-以下问题已经通过脚本复现，是 Phase 0 优先修复的直接依据：
+以下为修复前的复现记录。修复后的结果见 [Phase 0 回归记录](#stage-0)。
 
 ### 2.1 人像引导反复退回与零关节卡死
 
@@ -56,9 +56,9 @@
 ### 2.2 其他已核实的实现缺口
 
 1. **三处独立抽帧竞争**：[usePortraitVision.ts](../app/src/engine/usePortraitVision.ts)、[useLandscapeGuidance.ts](../app/src/engine/useLandscapeGuidance.ts) 与 [usePreviewBrightness.ts](../app/src/camera/usePreviewBrightness.ts) 各自调用 `takeSnapshot()` 落盘 JPEG。
-2. **启动即索要相册权限**：[CameraScreen.tsx](../app/src/camera/CameraScreen.tsx#L384-L401) 挂载即弹窗请求相册权限。
+2. **挂载期自动弹权限（已修）**。旧版挂载时主动请求相册权限。当前只在拍照后准备保存或主动导入时按需申请。启动时相机权限仍由原有逻辑处理，M01 前置说明页留到 Phase 1。
 3. **iOS 原生模块冗余下载**：[FramelineVisionModule.swift](../app/modules/frameline-vision/ios/FramelineVisionModule.swift) 实际使用 Apple Vision，却仍在 `prepareInternal` 尝试下载 MediaPipe `.task` 与 ONNX 模型，且 Core ML 场景模型 URL 为空。
-4. **训练对照脚本 bug**：[encode_cadb.py](../tools/training/route_a/encode_cadb.py) 把 1～5 分制的 1 分和 5 分都映射成 `1.0` 且缺失填 `0.7`；[route_b/train.py](../tools/training/route_b/train.py) 在训练样本自身上算 Recall@3。
+4. **训练对照脚本历史问题（已修）**。旧版 [encode_cadb.py](../tools/training/route_a/encode_cadb.py) 把 1～5 分制的 1 分和 5 分都映射成 `1.0` 且缺失填 `0.7`；[route_b/train.py](../tools/training/route_b/train.py) 在训练样本自身上算 Recall@3。
 
 ---
 
@@ -68,10 +68,17 @@
 
 ### Phase 0　修复基线痛点（P0）
 
-- [ ] **0.1 修复人像滞回重叠**：保留原始物理量（横向中心偏差、身高占比误差、头顶留白误差、手机水平倾角、关节角偏差），分别判定进入与退出条件，移除二次阈值计算。初始阈值沿用：横向中心 `≤6% / >14%`、身高占比 `≤12pp / >20pp`、头顶留白 `≤4pp / >8pp`、水平 `≤1.2° / >2.6°`、关节角 `≤22° / >32°`。在 [portrait.test.ts](../app/src/engine/portrait.test.ts) 与 [portraitFsm.test.ts](../app/src/engine/portraitFsm.test.ts) 中固化 `1.9% / 2% / 3% / 10% / 15%` 回归用例。
-- [ ] **0.2 修复不可比模板卡死**：统计模板可用关节组；0 组（固化 `cafe-03` 用例）或实时持续不可测时，构图达标后安全结束并标「仅参考构图」，不卡在姿势阶段。
-- [ ] **0.3 移除挂载期相册权限弹窗**：从 [CameraScreen.tsx](../app/src/camera/CameraScreen.tsx) 启动流程移出相册权限请求，改为拍照保存与相册导入时按需触发。
-- [ ] **0.4 修复 A/B 既有脚本 bug**：修正 [encode_cadb.py](../tools/training/route_a/encode_cadb.py) 显式量纲归一化 `(s - min)/(max - min)` 与缺失隔离；修正 [route_b/train.py](../tools/training/route_b/train.py) 分组留出与多正例指标，确保 `python -m pytest tests training/tests` 全绿。
+下列勾选表示代码与本地回归完成。设备和真实数据验证单列。
+
+- **人像回放**。将 28 张内置模板的观测中心分别平移 0%、1.9%、2%、3%，每 100 ms 一帧，共 4 秒。四组均为 28/28 进入 `clean`。其中 `cafe-03` 只确认构图，不发姿势成功震动。已对齐后偏移 10% 保持，偏移 15% 持续 600 ms 重新引导。
+- **本地验证**。App 单元测试（含 [libraryPermission.test.ts](../app/src/camera/libraryPermission.test.ts) 对按需授权与永久拒权跳转设置逻辑的覆盖）、TypeScript 检查和训练工具单元测试（含 `encode_cadb.py` 多余/错配评分行校验）均通过。A/B 各完成演示和分组样本 CPU 单轮试跑，未使用真实照片，不能据此判断准确率。
+- [ ] **待真机确认**。Android 和 iOS 全新安装仅在保存或导入时按需申请相册权限。验证拒绝、有限授权、去设置撤权和重新授权后的反馈与真实相册结果。现场检查短暂遮挡恢复、持续缺测结束及震动次数。
+
+
+- [x] **0.1 修复人像滞回重叠**：保留原始物理量（横向中心偏差、身高占比误差、头顶留白误差、手机水平倾角、关节角偏差），分别判定进入与退出条件，移除二次阈值计算。初始阈值沿用：横向中心 `≤6% / >14%`、身高占比 `≤12pp / >20pp`、头顶留白 `≤4pp / >8pp`、水平 `≤1.2° / >2.6°`、关节角 `≤22° / >32°`。在 [portrait.test.ts](../app/src/engine/portrait.test.ts) 与 [portraitFsm.test.ts](../app/src/engine/portraitFsm.test.ts) 中固化 `1.9% / 2% / 3% / 10% / 15%` 回归用例。
+- [x] **0.2 修复不可比模板卡死**：统计模板可用关节组；0 组（固化 `cafe-03` 用例）或构图定位仍可用、实时关节持续 1.2 秒不可测时，构图达标后安全结束并标「仅参考构图」，不卡在姿势阶段。
+- [x] **0.3 移除挂载期相册权限弹窗**：从 [CameraScreen.tsx](../app/src/camera/CameraScreen.tsx) 启动流程移出相册权限请求，改为拍照保存与相册导入时按需触发，并在永久拒权（`!canAskAgain`）时提供「打开系统设置」入口；在 [libraryPermission.test.ts](../app/src/camera/libraryPermission.test.ts) 固化权限流转单测。
+- [x] **0.4 修复 A/B 基线**。按来源声明的量纲归一化 [CADB 分数](../tools/training/route_a/encode_cadb.py)，隔离缺失值。A 的编码结果保留 `group_id`，按[共用清单](../tools/training/common/groups.py)留出完整组。[训练](../tools/training/route_a/train.py)中仅在各自集合内派生样本对，演示也不得把验证行用于训练。B 按会话与原图分组，独立评估多正例 Hit@3 和 Recall@3。两路都要测试同源裁剪、近重复和训练验证交集为零。
 
 <a id="stage-1"></a>
 

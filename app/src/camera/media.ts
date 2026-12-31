@@ -5,6 +5,8 @@ import {
   type PermissionResponse,
 } from 'expo-media-library';
 
+import { isPermissionGranted } from './libraryPermission';
+
 const PHOTO_PERMISSION = {
   writeOnly: true,
   granularPermissions: ['photo'] as const,
@@ -18,10 +20,7 @@ export function toFileUri(path: string): string {
 }
 
 export function isMediaLibraryGranted(permission: PermissionResponse | null): boolean {
-  if (!permission) {
-    return false;
-  }
-  return permission.granted || permission.status === 'granted' || permission.accessPrivileges === 'limited';
+  return isPermissionGranted(permission);
 }
 
 export async function getPhotoLibraryPermission(): Promise<PermissionResponse> {

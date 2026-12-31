@@ -62,9 +62,9 @@ import {
 import { compressFrameForReview, cropPhotoToAspect } from './crop';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
 import { normalizeExposureBias } from './exposure';
+import { ensureLibraryPermission } from './libraryPermission';
 import {
   getPhotoLibraryPermission,
-  isMediaLibraryGranted,
   requestPhotoLibraryPermission,
   savePhotoToLibrary,
   toFileUri,
@@ -183,8 +183,8 @@ export function CameraScreen() {
   const guidesEnabled = guideVisibility !== 'hidden' && !importOpen;
   const overlayOpacity = overlayOpacityFor(guideVisibility);
   const overlaysVisible = guidesEnabled && !cleanPreviewHeld;
-  const [libraryGranted, setLibraryGranted] = useState<boolean | null>(null);
   const [libraryDeniedMessage, setLibraryDeniedMessage] = useState<string | null>(null);
+  const [libraryNeedsSettings, setLibraryNeedsSettings] = useState(false);
   const [nativeZoom, setNativeZoom] = useState(1);
   const [displayZoom, setDisplayZoom] = useState(1);
   const [availableZooms, setAvailableZooms] = useState<number[]>([1]);
@@ -523,27 +523,6 @@ export function CameraScreen() {
   }, [canRequestPermission, hasPermission, requestPermission]);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const current = await getPhotoLibraryPermission();
-        if (isMediaLibraryGranted(current)) {
-          setLibraryGranted(true);
-          return;
-        }
-        const requested = await requestPhotoLibraryPermission();
-        const granted = isMediaLibraryGranted(requested);
-        setLibraryGranted(granted);
-        if (!granted) {
-          setLibraryDeniedMessage('没有相册权限，拍好的照片无法保存到系统相册。');
-        }
-      } catch {
-        setLibraryGranted(false);
-        setLibraryDeniedMessage('无法读取相册权限，拍好的照片可能保存失败。');
-      }
-    })();
-  }, []);
-
-  useEffect(() => {
     return () => {
       clearLongPressTimer();
       if (hideFocusTimerRef.current) {
@@ -658,8 +637,10 @@ export function CameraScreen() {
       clearTimeout(hideBannerTimerRef.current);
       hideBannerTimerRef.current = null;
     }
+    let captured = false;
     try {
       const photo = await photoOutput.capturePhotoToFile({ flashMode: 'off' }, {});
+      captured = true;
       const capturedUri = toFileUri(photo.filePath);
       let fileUri = capturedUri;
       try {
@@ -669,23 +650,32 @@ export function CameraScreen() {
       }
       setThumbnailUri(fileUri);
 
-      let granted = libraryGranted === true;
-      if (!granted) {
-        const permission = await requestPhotoLibraryPermission();
-        granted = isMediaLibraryGranted(permission);
-        setLibraryGranted(granted);
-      }
-      if (!granted) {
-        setLibraryDeniedMessage('没有相册权限，这张照片还没保存到系统相册。');
-        showBanner('照片已拍下，但需要相册权限才能保存。');
+      // 只在用户实际保存时检查，也覆盖在系统设置里撤销授权的情况。
+      const permission = await ensureLibraryPermission(
+        getPhotoLibraryPermission,
+        requestPhotoLibraryPermission,
+      );
+      if (!permission.granted) {
+        setLibraryNeedsSettings(permission.needsSettings);
+        setLibraryDeniedMessage(
+          permission.needsSettings
+            ? '相册权限已关闭，请到系统设置中开启后再保存。'
+            : '没有相册权限，这张照片还没保存到系统相册。',
+        );
+        showBanner(
+          permission.needsSettings
+            ? '相册权限已关闭，请在系统设置中允许保存。'
+            : '照片已拍下，但需要相册权限才能保存。',
+        );
         return;
       }
 
       await savePhotoToLibrary(fileUri);
       setLibraryDeniedMessage(null);
+      setLibraryNeedsSettings(false);
       showBanner('已保存干净原图');
     } catch (error) {
-      showBanner(toUserCameraMessage(error, '拍照失败，请再试一次'));
+      showBanner(captured ? '已拍摄，但未能确认相册保存结果。' : toUserCameraMessage(error, '拍照失败，请再试一次'));
     } finally {
       capturingRef.current = false;
       setCapturing(false);
@@ -1085,7 +1075,19 @@ export function CameraScreen() {
           <Text style={styles.modeSwitchText}>{mode === 'portrait' ? '风景' : '人像'}</Text>
         </Pressable>
       </View>
-      {libraryDeniedMessage ? <Text style={styles.libraryHint}>{libraryDeniedMessage}</Text> : null}
+      {libraryDeniedMessage ? (
+        <View style={styles.libraryHintRow}>
+          <Text style={styles.libraryHint}>{libraryDeniedMessage}</Text>
+          {libraryNeedsSettings ? (
+            <Pressable
+              onPress={() => void Linking.openSettings()}
+              style={styles.librarySettingsBtn}
+            >
+              <Text style={styles.librarySettingsText}>打开系统设置</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 
@@ -1398,11 +1400,30 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  libraryHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 8,
+  },
   libraryHint: {
     color: '#E0A0A0',
     fontSize: 12,
     textAlign: 'center',
-    paddingHorizontal: 8,
+  },
+  librarySettingsBtn: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#F2C14E',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  librarySettingsText: {
+    color: '#F2C14E',
+    fontSize: 12,
+    fontWeight: '600',
   },
   focusWrap: {
     position: 'absolute',

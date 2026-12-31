@@ -11,6 +11,7 @@ import {
   ALIGN_HOLD_MS,
   INITIAL_PORTRAIT_FSM,
   REALIGN_HOLD_MS,
+  POSE_UNAVAILABLE_MS,
   stepPortraitFsm,
 } from './portraitFsm';
 
@@ -144,5 +145,73 @@ describe('portrait two-step state machine', () => {
     assert.equal(output.state.phase, 'step1');
     assert.equal(output.guidesVisible, true);
     assert.equal(output.snapshot.step?.id, 'dark');
+  });
+  it('replays the built-in templates without framing loops or false pose success', () => {
+    assert.ok(templates.some(t => t.id === 'cafe-03'));
+    for (const t of templates) {
+      const pose = t.poseSpec?.keypoints ?? [];
+      const observed = observePerson(pose);
+      assert.ok(observed, t.id);
+      for (const offset of [0, 0.019, 0.02, 0.03]) {
+        let state = INITIAL_PORTRAIT_FSM;
+        let skipped = false;
+        let haptics = 0;
+        for (let now = 0; now <= 4000; now += 100) {
+          const output = stepPortraitFsm(state, {
+            ...alignedInput, now, template: t, keypoints: pose,
+            currentZoom: t.framingSpec.recommendedZoom,
+            person: { ...observed, cx: observed.cx + offset },
+          });
+          if (output.snapshot.step?.message === '仅参考构图') skipped = true;
+          if (output.haptic) haptics++;
+          state = output.state;
+        }
+        assert.equal(state.phase, 'clean', t.id);
+        assert.equal(skipped, t.id === 'cafe-03', t.id);
+        assert.equal(haptics, skipped ? 1 : 2, t.id);
+      }
+    }
+  });
+
+  it('does not enter at 10%, holds at 10% and returns at a sustained 15%', () => {
+    const shifted = (offset: number, now: number) => ({
+      ...alignedInput, now, person: { ...alignedInput.person, cx: alignedInput.person.cx + offset },
+    });
+    assert.equal(stepPortraitFsm(INITIAL_PORTRAIT_FSM, shifted(0.10, 0)).step1?.aligned, false);
+    let state = INITIAL_PORTRAIT_FSM;
+    for (let now = 0; now <= 4000; now += 100) {
+      state = stepPortraitFsm(state, shifted(now <= ALIGN_HOLD_MS ? 0 : 0.10, now)).state;
+    }
+    assert.equal(state.phase, 'clean');
+    state = stepPortraitFsm(state, shifted(0.15, 4100)).state;
+    assert.equal(state.phase, 'clean');
+    assert.equal(stepPortraitFsm(state, shifted(0.15, 4100 + REALIGN_HOLD_MS)).state.phase, 'step1');
+    const fading = { ...state, phase: 'step2_aligned' as const, alignedAt: 4100 };
+    assert.equal(stepPortraitFsm(fading, shifted(0.15, 4200)).state.phase, 'step1');
+  });
+
+  it('resets the pose hold after occlusion and ends prolonged unmeasurable pose quietly', () => {
+    const start = { ...INITIAL_PORTRAIT_FSM, phase: 'step2' as const, pendingSince: 0 };
+    const hidden = { ...alignedInput, keypoints: null };
+    const first = stepPortraitFsm(start, { ...hidden, now: 400 });
+    assert.equal(first.showSilhouette, false);
+    const recovered = stepPortraitFsm(first.state, { ...alignedInput, now: 800 });
+    assert.equal(recovered.state.pendingSince, 800);
+    assert.equal(recovered.haptic, false);
+    const again = stepPortraitFsm(recovered.state, { ...hidden, now: 900 });
+    assert.equal(again.snapshot.step?.message, '仅参考构图');
+    const end = stepPortraitFsm(again.state, { ...hidden, now: 900 + POSE_UNAVAILABLE_MS });
+    assert.equal(end.state.phase, 'clean');
+    assert.equal(end.haptic, false);
+    assert.equal(stepPortraitFsm(again.state, { ...hidden, person: null, now: 1200 }).state.phase, 'step1');
+  });
+  it('does not count a shaky interval toward pose alignment', () => {
+    const start = { ...INITIAL_PORTRAIT_FSM, phase: 'step2' as const, pendingSince: 0 };
+    const shaking = stepPortraitFsm(start, { ...alignedInput, now: 600, shaking: true });
+    assert.equal(shaking.state.phase, 'step2');
+    assert.equal(shaking.haptic, false);
+    const steady = stepPortraitFsm(shaking.state, { ...alignedInput, now: 700 });
+    assert.equal(steady.state.pendingSince, 700);
+    assert.equal(steady.haptic, false);
   });
 });

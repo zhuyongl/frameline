@@ -2,7 +2,7 @@
 
 > **定位与范围**：本文为 **v1.5 / v2.0 独立算法研究手册，不阻塞 v1.0 交付**。v1.0 采用「修复后的几何规则 + 开源预训练轻量候选框构图模型（GAIC/CACNet ONNX）+ MediaPipe/Vision + MobileCLIP」，详见[精简开发计划](OPTIMIZATION_PLAN.md#roadmap)与[技术设计](TECH_DESIGN.md#analyzer)。
 >
-> 代码基线为 `7453973`。现有 [Colab 脚本](../tools/training/README.md) 只覆盖 A/B 对照，Phase 0 修复其评分量纲与评估泄漏 bug 后留作基线。待 v1.0 上线并积累真实个人实拍素材后，再按需启动本文中的候选框微调、路线 D 多任务训练或教师蒸馏实验。
+> Phase 0 在 `5d14bfb` 基础上更新了分组和评估入口。仓库现有 [A/B 训练、导出脚本与笔记本](../tools/training/README.md)；尚无 CACNet/GAIC 适配器、`tools/training/route_d/` 或手机端 `IFramingEvaluator` 实现。阶段范围以[精简开发计划](OPTIMIZATION_PLAN.md#roadmap)与[技术设计](TECH_DESIGN.md#analyzer)为准。
 
 ### 为什么 v1.0 暂不从头训练路线 D，以及进阶设计的核心修正
 
@@ -191,6 +191,6 @@ teacher_enabled: false
 
 ## 附录 · 既有 A / B 对照路线定位
 
-- **路线 A（固定 512 维向量构图打分）**：Phase 0 修复 [encode_cadb.py](../tools/training/route_a/encode_cadb.py) 的 1～5 分量纲与分组切分后，仅作“全局向量缺乏空间信息”的轻量对照，不替代候选框评分模型。
-- **路线 B（场景 → 姿势双塔检索）**：Phase 0 修复 [route_b/train.py](../tools/training/route_b/train.py) 的训练内评估泄漏并支持多正例 `Hit@3 / Recall@3`；仅当扩充模板库 + Masked Pooling + 条件过滤后 Top-12 仍频繁漏召回可用姿势时，再考虑训练双塔（需保证 `scene_proj.onnx` 与 `pose_tower.onnx` 同批次配套加载）。
+- **路线 A（512 维向量构图打分）**：Phase 0 已修复 [encode_cadb.py](../tools/training/route_a/encode_cadb.py) 1～5 分量纲与同源分组后，仅作全局向量基线对照，不替代带空间信息的构图模型。
+- **路线 B（场景 → 姿势双塔检索）**：Phase 0 已修复 [route_b/train.py](../tools/training/route_b/train.py) 训练内评估泄漏与多正例 `Hit@3 / Recall@3`；仅在扩库 + Masked Pooling + 条件过滤后 Top-12 仍频繁漏召回时再考虑训练双塔（需保证 `scene_proj.onnx` 与 `pose_tower.onnx` 同批次配套加载）。
 - **路线 C（按需单帧点评）**：始终保持用户手动触发、发送前确认的单帧在线服务，不介入实时取景，也不自动收集用户照片入库训练。

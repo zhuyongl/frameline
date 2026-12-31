@@ -9,6 +9,8 @@ import type { PoseKeypoint, TemplateSpec } from '../types';
 import {
   evaluatePortraitStep1,
   evaluatePortraitStep2,
+  isStep1ExitMisaligned,
+  isStep2ExitMisaligned,
   observePerson,
   POSE_ANGLE_ENTER_DEG,
 } from './portrait';
@@ -143,5 +145,57 @@ describe('portrait framing and pose tolerance', () => {
     assert.equal(result.aligned, false);
     assert.match(result.step.message, /平视/);
     assert.doesNotMatch(result.step.message, /切到/);
+  });
+  it('uses separate physical enter and exit limits, including exact boundaries', () => {
+    const template = templateById('street-01');
+    const person = observePerson(clonePose(template));
+    assert.ok(person);
+    for (const [key, enter, exit] of [
+      ['cx', 0.06, 0.14],
+      ['heightRatio', 0.12, 0.20],
+      ['headroom', 0.04, 0.08],
+      ['rollDeg', 1.2, 2.6],
+    ] as const) {
+      for (const offset of [enter, enter + 0.001, exit, exit + 0.001]) {
+        const result = evaluatePortraitStep1({
+          template,
+          currentZoom: template.framingSpec.recommendedZoom,
+          horizonReliable: true,
+          shaking: false,
+          rollDeg: key === 'rollDeg' ? offset : 0,
+          person: key === 'rollDeg' ? person : { ...person, [key]: person[key] + offset },
+        });
+        assert.equal(result.aligned, offset <= enter, key);
+        assert.equal(isStep1ExitMisaligned(result, false), offset > exit, key);
+      }
+    }
+    const mixed = evaluatePortraitStep1({
+      template, currentZoom: 1, horizonReliable: true, shaking: false,
+      rollDeg: 1.5, person: { ...person, cx: person.cx + 0.15 },
+    });
+    assert.equal(mixed.step.id, 'horizon');
+    assert.equal(isStep1ExitMisaligned(mixed, false), true);
+  });
+
+  it('measures raw elbow degrees and ignores coincident keypoints', () => {
+    const template = templateById('street-01');
+    const poseAt = (deg: number) => {
+      const pose = clonePose(template).map(p => ({ ...p, visibility: 0 }));
+      const angle = deg * Math.PI / 180;
+      Object.assign(pose[11]!, { x: 0.8, y: 0.5, visibility: 1 });
+      Object.assign(pose[13]!, { x: 0.5, y: 0.5, visibility: 1 });
+      Object.assign(pose[15]!, { x: 0.5 + 0.2 * Math.cos(angle), y: 0.5 + 0.2 * Math.sin(angle), visibility: 1 });
+      return pose;
+    };
+    const target = { ...template, poseSpec: { ...template.poseSpec!, keypoints: poseAt(90) } };
+    for (const delta of [0, 22, 23, 32, 33]) {
+      const result = evaluatePortraitStep2(poseAt(90 + delta), target);
+      assert.equal(result.comparedGroups, 1);
+      assert.equal(result.aligned, delta <= 22);
+      assert.equal(isStep2ExitMisaligned(result), delta > 32);
+    }
+    const collapsed = poseAt(90);
+    collapsed[15] = collapsed[13]!;
+    assert.equal(evaluatePortraitStep2(collapsed, target).maxAngleDeg, null);
   });
 });

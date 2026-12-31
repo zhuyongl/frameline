@@ -4,6 +4,7 @@ import {
   evaluatePortraitStep1,
   evaluatePortraitStep2,
   isStep1ExitMisaligned,
+  isStep2ExitMisaligned,
   type PersonObservation,
   type PortraitStep1Result,
   type PortraitStep2Result,
@@ -15,6 +16,7 @@ export type PortraitGuidePhase =
   | 'step1'
   | 'step1_aligned'
   | 'step2'
+  | 'pose_unavailable'
   | 'step2_aligned'
   | 'clean';
 
@@ -54,6 +56,7 @@ export interface PortraitFsmOutput {
 export const ALIGN_HOLD_MS = 500;
 export const ALIGN_FLASH_MS = 650;
 export const REALIGN_HOLD_MS = 600;
+export const POSE_UNAVAILABLE_MS = 1200;
 
 export const INITIAL_PORTRAIT_FSM: PortraitFsmState = {
   phase: 'hidden',
@@ -82,7 +85,9 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
   });
   const step2 = evaluatePortraitStep2(input.keypoints, input.template);
 
-  let next =
+  const framingLost = isStep1ExitMisaligned(step1, input.shaking);
+  const poseLost = isStep2ExitMisaligned(step2);
+  let next: PortraitFsmState =
     state.phase === 'hidden' || state.phase === 'idle'
       ? { phase: 'step1' as const, pendingSince: step1.aligned ? input.now : null, alignedAt: null }
       : state;
@@ -104,39 +109,10 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     } else {
       next = { ...next, pendingSince: null };
     }
-  } else if (next.phase === 'step1_aligned') {
-    if (isStep1ExitMisaligned(step1, input.shaking)) {
-      next = { phase: 'step1', pendingSince: null, alignedAt: null };
-    } else if (next.alignedAt != null && input.now - next.alignedAt >= ALIGN_FLASH_MS) {
-      next = {
-        phase: 'step2',
-        pendingSince: step2.aligned ? input.now : null,
-        alignedAt: next.alignedAt,
-      };
-    }
-  } else if (next.phase === 'step2') {
-    if (isStep1ExitMisaligned(step1, input.shaking) && step1.error >= 0.14) {
-      next = { phase: 'step1', pendingSince: null, alignedAt: null };
-    } else if (step2.aligned) {
-      const pendingSince = next.pendingSince ?? input.now;
-      if (input.now - pendingSince >= ALIGN_HOLD_MS) {
-        next = { phase: 'step2_aligned', pendingSince: null, alignedAt: input.now };
-        haptic = true;
-      } else {
-        next = { ...next, pendingSince };
-      }
-    } else {
-      next = { ...next, pendingSince: null };
-    }
-  } else if (next.phase === 'step2_aligned') {
-    if (!step2.aligned && step2.error >= 0.14) {
-      next = { phase: 'step2', pendingSince: null, alignedAt: null };
-    } else if (next.alignedAt != null && input.now - next.alignedAt >= ALIGN_FLASH_MS) {
-      next = { phase: 'clean', pendingSince: null, alignedAt: next.alignedAt };
-    }
+  } else if (input.shaking) {
+    // 晃动期间不累积姿势达标、不可测或重新引导的等待时间。
+    next = { ...next, pendingSince: null };
   } else if (next.phase === 'clean') {
-    const framingLost = isStep1ExitMisaligned(step1, input.shaking);
-    const poseLost = !step2.aligned && step2.error >= 0.14;
     if (framingLost || poseLost) {
       const pendingSince = next.pendingSince ?? input.now;
       if (input.now - pendingSince >= REALIGN_HOLD_MS) {
@@ -151,22 +127,50 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
     } else {
       next = { ...next, pendingSince: null };
     }
+  } else if (framingLost) {
+    // 构图优先，姿势已对齐的淡出期间也要检查。
+    next = { phase: 'step1', pendingSince: null, alignedAt: null };
+  } else if (next.phase === 'step1_aligned') {
+    if (next.alignedAt != null && input.now - next.alignedAt >= ALIGN_FLASH_MS) {
+      if (step2.templateGroups === 0) {
+        next = { phase: 'clean', pendingSince: null, alignedAt: next.alignedAt };
+      } else {
+        next = startPose(step2, input.now);
+      }
+    }
+  } else if (next.phase === 'step2_aligned') {
+    if (poseLost) {
+      next = startPose(step2, input.now);
+    } else if (next.alignedAt != null && input.now - next.alignedAt >= ALIGN_FLASH_MS) {
+      next = { phase: 'clean', pendingSince: null, alignedAt: next.alignedAt };
+    }
+  } else if (step2.comparedGroups === 0) {
+    // 单独计时，短暂遮挡不能继承之前的姿势对齐时间。
+    const since = next.phase === 'pose_unavailable' ? next.pendingSince ?? input.now : input.now;
+    next = input.now - since >= POSE_UNAVAILABLE_MS
+      ? { phase: 'clean', pendingSince: null, alignedAt: null }
+      : { phase: 'pose_unavailable', pendingSince: since, alignedAt: null };
+  } else if (step2.aligned) {
+    const since = next.phase === 'step2' ? next.pendingSince ?? input.now : input.now;
+    if (input.now - since >= ALIGN_HOLD_MS) {
+      next = { phase: 'step2_aligned', pendingSince: null, alignedAt: input.now };
+      haptic = true;
+    } else {
+      next = { phase: 'step2', pendingSince: since, alignedAt: null };
+    }
+  } else {
+    next = startPose(step2, input.now);
   }
 
-  const guidesVisible =
-    next.phase === 'step1' ||
-    next.phase === 'step1_aligned' ||
-    next.phase === 'step2' ||
-    next.phase === 'step2_aligned';
+  const guidesVisible = next.phase !== 'clean';
   const fading = next.phase === 'step1_aligned' || next.phase === 'step2_aligned';
   const showSilhouette = next.phase === 'step2' || next.phase === 'step2_aligned';
   const guidanceState = toGuidanceState(next.phase);
-  const activeStep =
-    next.phase === 'step2' || next.phase === 'step2_aligned'
-      ? step2.step
-      : next.phase === 'clean'
-        ? null
-        : step1.step;
+  const framingOnly = (next.phase === 'pose_unavailable' && step2.comparedGroups === 0) ||
+    (next.phase === 'step1_aligned' && step2.templateGroups === 0);
+  const activeStep = framingOnly
+    ? { ...step2.step, state: guidanceState }
+    : showSilhouette ? step2.step : step1.step;
 
   return {
     state: next,
@@ -190,11 +194,18 @@ export function stepPortraitFsm(state: PortraitFsmState, input: PortraitFsmInput
   };
 }
 
+function startPose(pose: PortraitStep2Result, now: number): PortraitFsmState {
+  if (pose.comparedGroups === 0) {
+    return { phase: 'pose_unavailable', pendingSince: now, alignedAt: null };
+  }
+  return { phase: 'step2', pendingSince: pose.aligned ? now : null, alignedAt: null };
+}
+
 function toGuidanceState(phase: PortraitGuidePhase): GuidanceState {
   if (phase === 'clean') {
     return 'CLEAN_CAPTURE';
   }
-  if (phase === 'step2' || phase === 'step2_aligned') {
+  if (phase === 'step2' || phase === 'step2_aligned' || phase === 'pose_unavailable') {
     return 'STEP2_POSE';
   }
   if (phase === 'hidden' || phase === 'idle') {

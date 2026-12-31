@@ -40,7 +40,24 @@ def spearman(xs: Sequence[float], ys: Sequence[float]) -> float:
 
 
 def recall_at_k(ranks: Sequence[int], k: int = 3) -> float:
+    """兼容旧的单正例、从 0 起算的排名。多正例评估使用 retrieval_metrics。"""
     if not ranks:
         return 0.0
-    hits = sum(1 for rank in ranks if 0 <= rank < k)
-    return hits / len(ranks)
+    return sum(1 for rank in ranks if 0 <= rank < k) / len(ranks)
+
+
+def retrieval_metrics(scenes, poses, labels, k: int = 3) -> tuple[float, float]:
+    """按查询平均。Hit 看是否命中任一正例，Recall 看找回的正例比例。"""
+    import numpy as np
+
+    labels = np.asarray(labels)
+    if k <= 0 or not len(labels) or len(scenes) != len(poses) or len(labels) != len(scenes):
+        raise ValueError("查询、候选与正例标签必须一一对应，k 必须为正")
+    hits = 0
+    recall = 0.0
+    for query, label in zip(scenes, labels):
+        order = np.argsort(-(poses @ query), kind="stable")[:k]
+        found = int(np.count_nonzero(labels[order] == label))
+        hits += int(found > 0)
+        recall += found / int(np.count_nonzero(labels == label))
+    return hits / len(labels), recall / len(labels)

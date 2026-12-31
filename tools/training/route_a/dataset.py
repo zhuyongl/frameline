@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import random
 from pathlib import Path
 
 import numpy as np
+
+from ..common.groups import split_indices
 
 
 def l2_normalize(vector: np.ndarray) -> np.ndarray:
@@ -16,11 +17,14 @@ def l2_normalize(vector: np.ndarray) -> np.ndarray:
     return (vector / norm).astype(np.float32)
 
 
-def load_embedding_json(path: Path) -> tuple[np.ndarray, np.ndarray]:
+def load_embedding_json(path: Path) -> tuple[np.ndarray, np.ndarray, list[int], list[int]]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     embeddings = np.asarray([row["embedding"] for row in payload], dtype=np.float32)
     scores = np.asarray([float(row["score"]) for row in payload], dtype=np.float32)
-    return embeddings, scores
+    if not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1)):
+        raise ValueError("真实样本需要已归一化的 0～1 有限分数")
+    train, val = split_indices(payload)
+    return embeddings, scores, train, val
 
 
 def make_demo_samples(count: int = 256, dim: int = 512, seed: int = 7) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -36,9 +40,7 @@ def make_demo_samples(count: int = 256, dim: int = 512, seed: int = 7) -> tuple[
     pair_index = np.arange(count)
     return embeddings, scores, pair_index
 
-
-def split_indices(count: int, val_ratio: float = 0.15, seed: int = 7) -> tuple[list[int], list[int]]:
-    ids = list(range(count))
-    random.Random(seed).shuffle(ids)
-    cut = max(1, int(count * (1.0 - val_ratio)))
-    return ids[:cut], ids[cut:]
+def demo_split(pair_index: np.ndarray) -> tuple[list[int], list[int]]:
+    # 同一对的好、坏样本分居数组的前后半段，共用一个 group_id。
+    rows = [{"sample_id": str(i), "group_id": str(pair)} for i, pair in enumerate(np.tile(pair_index, 2))]
+    return split_indices(rows)

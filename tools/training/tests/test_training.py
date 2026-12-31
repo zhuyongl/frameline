@@ -12,7 +12,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from training.common.corrupt import eccentric_crop, rotate_image  # noqa: E402
-from training.common.metrics import pearson, recall_at_k, spearman  # noqa: E402
+from training.common.metrics import pearson, retrieval_metrics, spearman  # noqa: E402
 from training.route_a.dataset import make_demo_samples  # noqa: E402
 from training.route_b.dataset import flatten_keypoints, make_demo_pairs  # noqa: E402
 
@@ -23,7 +23,14 @@ class TrainingHelpersTest(unittest.TestCase):
         ys = [1.0, 2.0, 3.0, 4.0]
         self.assertGreater(spearman(xs, ys), 0.7)
         self.assertGreater(pearson(xs, ys), 0.7)
-        self.assertAlmostEqual(recall_at_k([0, 2, 4], 3), 2 / 3)
+        import numpy as np
+
+        # 前两项互为正例。Top-1 即使只找到另一项，也命中但只召回一半。
+        poses = np.eye(4)
+        scenes = poses[[1, 0, 2, 0]]
+        hit, recall = retrieval_metrics(scenes, poses, [0, 0, 1, 2], k=1)
+        self.assertEqual(hit, 0.75)
+        self.assertEqual(recall, 0.5)
 
     def test_demo_route_a_shapes(self) -> None:
         embeddings, scores, pairs = make_demo_samples(count=16)

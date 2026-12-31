@@ -1,6 +1,6 @@
 import { isHorizonLevel } from '../camera/horizon';
 import type { GuidanceDirection, GuidanceStep, PoseKeypoint, TemplateSpec } from '../types';
-import { CORE_JOINT_ANGLES, POSE, VISIBILITY_MIN } from '../vision/poseLandmarks';
+import { CORE_JOINT_ANGLES, VISIBILITY_MIN } from '../vision/poseLandmarks';
 import { DARK_HINT } from '../vision/frameStats';
 import { portraitPitchAdvice } from './portraitPitch';
 import { detectPortraitWarnings, portraitZoomAdvice } from './portraitWarnings';
@@ -15,8 +15,10 @@ export const HEADROOM_ENTER = 0.04;
 export const HEADROOM_EXIT = 0.08;
 export const POSE_ANGLE_ENTER_DEG = 22;
 export const POSE_ANGLE_EXIT_DEG = 32;
-export const STEP1_ENTER_ERROR = 0.06;
-export const STEP1_EXIT_ERROR = 0.14;
+// 归一化坐标相减、关节角反算会在边界上产生浮点尾差。
+function exceeds(value: number, limit: number): boolean {
+  return value > limit + 1e-9;
+}
 
 export interface PersonObservation {
   cx: number;
@@ -40,7 +42,8 @@ export interface PortraitStep1Input {
 
 export interface PortraitStep1Result {
   aligned: boolean;
-  error: number;
+  errors: { center: number; height: number; headroom: number; rollDeg: number } | null;
+  requiresReframe: boolean;
   person: PersonObservation | null;
   step: GuidanceStep;
 }
@@ -55,7 +58,9 @@ export interface PoseArrow {
 
 export interface PortraitStep2Result {
   aligned: boolean;
-  error: number;
+  templateGroups: number;
+  comparedGroups: number;
+  maxAngleDeg: number | null;
   arrows: PoseArrow[];
   step: GuidanceStep;
 }
@@ -111,27 +116,41 @@ export function observeFromTap(x: number, y: number): PersonObservation {
 }
 
 export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1Result {
-  const horizonError = input.horizonReliable ? Math.abs(input.rollDeg) / HORIZON_EXIT_DEG : 1;
+  const { person } = input;
+  const target = targetObservation(input.template);
+  const dx = person ? person.cx - target.cx : 0;
+  const errors = person && input.horizonReliable && Number.isFinite(input.rollDeg)
+    ? {
+        center: Math.abs(dx),
+        height: Math.abs(person.heightRatio - target.heightRatio),
+        headroom: Math.abs(person.headroom - target.headroom),
+        rollDeg: Math.abs(input.rollDeg),
+      }
+    : null;
+  function result(hint: GuidanceStep, requiresReframe = false): PortraitStep1Result {
+    return { aligned: hint.satisfied, errors, requiresReframe, person, step: hint };
+  }
+
   if (input.shaking) {
-    return result(false, 1, input.person, step('shake', '请拿稳手机', null, false, 'STEP1_FRAMING'));
+    return result(step('shake', '请拿稳手机', null, false, 'STEP1_FRAMING'), true);
   }
   if (input.tooDark && !input.person) {
-    return result(false, 1, input.person, step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'));
+    return result(step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'), true);
   }
-  if (!input.horizonReliable) {
-    return result(false, 1, input.person, step('flat', '把手机立起来对准对方', null, false, 'STEP1_FRAMING'));
+  if (!input.horizonReliable || !Number.isFinite(input.rollDeg)) {
+    return result(step('flat', '把手机立起来对准对方', null, false, 'STEP1_FRAMING'), true);
   }
   if (!isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG)) {
     const direction: GuidanceDirection = input.rollDeg > 0 ? 'rotate_ccw' : 'rotate_cw';
     const message = input.rollDeg > 0 ? '向左旋转一点' : '向右旋转一点';
-    return result(false, Math.max(horizonError, 0.2), input.person, step('horizon', message, direction, false, 'STEP1_FRAMING'));
+    return result(step('horizon', message, direction, false, 'STEP1_FRAMING'));
   }
-  if (!input.person) {
-    return result(false, 1, null, step('no-person', '请让对方站进取景框', null, false, 'STEP1_FRAMING'));
+  if (!input.person || !errors || !Object.values(errors).every(Number.isFinite)) {
+    return result(step('no-person', '请让对方站进取景框', null, false, 'STEP1_FRAMING'), true);
   }
 
   if (input.tooDark) {
-    return result(false, 0.3, input.person, step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'));
+    return result(step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'), true);
   }
 
   const warning = detectPortraitWarnings(
@@ -141,20 +160,10 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
     Boolean(input.headIntrusion),
   );
   if (warning) {
-    return result(false, 0.2, input.person, step(warning.id, warning.message, null, false, 'STEP1_FRAMING'));
+    return result(step(warning.id, warning.message, null, false, 'STEP1_FRAMING'), true);
   }
 
-  const target = targetObservation(input.template);
-  const dx = input.person.cx - target.cx;
-  const heightError = Math.abs(input.person.heightRatio - target.heightRatio);
-  const headroomError = Math.abs(input.person.headroom - target.headroom);
-  const centerError = Math.abs(dx);
-  const error = Math.max(
-    horizonError * 0.4,
-    centerError / CENTER_EXIT,
-    heightError / HEIGHT_EXIT,
-    headroomError / HEADROOM_EXIT,
-  );
+  const { height: heightError, headroom: headroomError, center: centerError } = errors;
 
   const pitchHint = portraitPitchAdvice(
     input.template.framing,
@@ -163,74 +172,77 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
   );
   if (pitchHint) {
     return result(
-      false,
-      Math.max(error, STEP1_EXIT_ERROR),
-      input.person,
       step(pitchHint.id, pitchHint.message, pitchHint.id.includes('down') ? 'down' : 'up', false, 'STEP1_FRAMING'),
+      true,
     );
   }
 
-  if (heightError <= HEIGHT_ENTER) {
+  if (!exceeds(heightError, HEIGHT_ENTER)) {
     const zoomHint = portraitZoomAdvice(
       input.template.framing,
       input.template.framingSpec.recommendedZoom,
       input.currentZoom,
     );
     if (zoomHint) {
-      return result(false, Math.max(error, 0.08), input.person, step('zoom', zoomHint, 'forward', false, 'STEP1_FRAMING'));
+      return result(step('zoom', zoomHint, 'forward', false, 'STEP1_FRAMING'));
     }
   }
 
-  if (heightError > HEIGHT_ENTER) {
+  if (exceeds(heightError, HEIGHT_ENTER)) {
     if (input.person.heightRatio < target.heightRatio) {
       const zoomHint =
         input.template.framingSpec.recommendedZoom >= 2 &&
         input.currentZoom < input.template.framingSpec.recommendedZoom - 0.2
           ? `切到 ${formatZoom(input.template.framingSpec.recommendedZoom)} 或走近一点`
           : '稍微走近一点';
-      return result(false, error, input.person, step('closer', zoomHint, 'forward', false, 'STEP1_FRAMING'));
+      return result(step('closer', zoomHint, 'forward', false, 'STEP1_FRAMING'));
     }
-    return result(false, error, input.person, step('back', '退后一步', 'back', false, 'STEP1_FRAMING'));
+    return result(step('back', '退后一步', 'back', false, 'STEP1_FRAMING'));
   }
 
-  if (headroomError > HEADROOM_ENTER) {
+  if (exceeds(headroomError, HEADROOM_ENTER)) {
     if (input.person.headroom < target.headroom) {
       return result(
-        false,
-        error,
-        input.person,
         step('headroom-up', '镜头略微上抬留一点头顶空间', 'up', false, 'STEP1_FRAMING'),
       );
     }
-    return result(false, error, input.person, step('headroom-down', '镜头往下一点', 'down', false, 'STEP1_FRAMING'));
+    return result(step('headroom-down', '镜头往下一点', 'down', false, 'STEP1_FRAMING'));
   }
 
-  if (centerError > CENTER_ENTER) {
+  if (exceeds(centerError, CENTER_ENTER)) {
     if (dx > 0) {
-      return result(false, error, input.person, step('pan-right', '镜头往右转一点', 'right', false, 'STEP1_FRAMING'));
+      return result(step('pan-right', '镜头往右转一点', 'right', false, 'STEP1_FRAMING'));
     }
-    return result(false, error, input.person, step('pan-left', '镜头往左转一点', 'left', false, 'STEP1_FRAMING'));
+    return result(step('pan-left', '镜头往左转一点', 'left', false, 'STEP1_FRAMING'));
   }
 
-  return result(true, error, input.person, step('framing-ok', '机位已对齐', null, true, 'STEP1_FRAMING'));
+  return result(step('framing-ok', '机位已对齐', null, true, 'STEP1_FRAMING'));
 }
 
 export function isStep1ExitMisaligned(resultValue: PortraitStep1Result, shaking: boolean): boolean {
   if (shaking) {
     return false;
   }
-  return resultValue.error >= STEP1_EXIT_ERROR || !resultValue.person;
+  const { errors, requiresReframe } = resultValue;
+  return requiresReframe || !errors ||
+    exceeds(errors.center, CENTER_EXIT) ||
+    exceeds(errors.height, HEIGHT_EXIT) ||
+    exceeds(errors.headroom, HEADROOM_EXIT) ||
+    exceeds(errors.rollDeg, HORIZON_EXIT_DEG);
 }
 
-function jointAngle(a: PoseKeypoint, b: PoseKeypoint, c: PoseKeypoint): number {
+function jointAngle(a?: PoseKeypoint, b?: PoseKeypoint, c?: PoseKeypoint): number | null {
+  if (!visible(a) || !visible(b) || !visible(c)) {
+    return null;
+  }
   const abx = a.x - b.x;
   const aby = a.y - b.y;
   const cbx = c.x - b.x;
   const cby = c.y - b.y;
   const dot = abx * cbx + aby * cby;
   const mag = Math.hypot(abx, aby) * Math.hypot(cbx, cby);
-  if (mag < 1e-6) {
-    return 0;
+  if (!Number.isFinite(mag) || mag < 1e-6) {
+    return null;
   }
   const cosine = Math.min(1, Math.max(-1, dot / mag));
   return (Math.acos(cosine) * 180) / Math.PI;
@@ -240,48 +252,26 @@ export function evaluatePortraitStep2(
   live: PoseKeypoint[] | null,
   template: TemplateSpec,
 ): PortraitStep2Result {
-  const targetPose = template.poseSpec;
-  if (!targetPose) {
-    return {
-      aligned: true,
-      error: 0,
-      arrows: [],
-      step: step('pose-skip', '可以拍了', null, true, 'STEP2_POSE'),
-    };
-  }
-  if (!live || live.length < 33) {
-    return {
-      aligned: false,
-      error: 1,
-      arrows: [],
-      step: step('pose-missing', '请让对方站进取景框', null, false, 'STEP2_POSE'),
-    };
-  }
-
+  const target = template.poseSpec?.keypoints;
   const arrows: PoseArrow[] = [];
-  let compared = 0;
-  let maxNorm = 0;
+  let templateGroups = 0;
+  let comparedGroups = 0;
+  let maxAngleDeg = 0;
   let worstLabel = '姿势';
   let worstLive: PoseKeypoint | null = null;
   let worstTarget: PoseKeypoint | null = null;
 
   for (const joint of CORE_JOINT_ANGLES) {
-    const liveA = live[joint.a];
-    const liveB = live[joint.b];
-    const liveC = live[joint.c];
-    const targetA = targetPose.keypoints[joint.a];
-    const targetB = targetPose.keypoints[joint.b];
-    const targetC = targetPose.keypoints[joint.c];
-    if (!visible(liveA) || !visible(liveB) || !visible(liveC)) {
-      continue;
-    }
-    if (!visible(targetA) || !visible(targetB) || !visible(targetC)) {
-      continue;
-    }
-    compared += 1;
-    const delta = Math.abs(jointAngle(liveA, liveB, liveC) - jointAngle(targetA, targetB, targetC));
-    const norm = delta / POSE_ANGLE_EXIT_DEG;
-    if (delta > POSE_ANGLE_ENTER_DEG) {
+    const targetB = target?.[joint.b];
+    const targetAngle = jointAngle(target?.[joint.a], targetB, target?.[joint.c]);
+    if (!targetB || targetAngle == null) continue;
+    templateGroups += 1;
+    const liveB = live?.[joint.b];
+    const liveAngle = jointAngle(live?.[joint.a], liveB, live?.[joint.c]);
+    if (!liveB || liveAngle == null) continue;
+    comparedGroups += 1;
+    const delta = Math.abs(liveAngle - targetAngle);
+    if (exceeds(delta, POSE_ANGLE_ENTER_DEG)) {
       arrows.push({
         id: joint.id,
         fromX: liveB.x,
@@ -290,27 +280,31 @@ export function evaluatePortraitStep2(
         toY: targetB.y,
       });
     }
-    if (norm > maxNorm) {
-      maxNorm = norm;
+    if (delta > maxAngleDeg) {
+      maxAngleDeg = delta;
       worstLabel = joint.label;
       worstLive = liveB;
       worstTarget = targetB;
     }
   }
 
-  if (compared === 0) {
+  if (comparedGroups === 0) {
     return {
       aligned: false,
-      error: 0.5,
+      templateGroups,
+      comparedGroups,
+      maxAngleDeg: null,
       arrows: [],
-      step: step('pose-partial', '请露出上半身，方便对姿势', null, false, 'STEP2_POSE'),
+      step: step('pose-skip', '仅参考构图', null, false, 'STEP2_POSE'),
     };
   }
 
   if (arrows.length === 0) {
     return {
       aligned: true,
-      error: maxNorm * (POSE_ANGLE_EXIT_DEG / POSE_ANGLE_ENTER_DEG) * 0.06,
+      templateGroups,
+      comparedGroups,
+      maxAngleDeg,
       arrows: [],
       step: step('pose-ok', '姿势已对齐', null, true, 'STEP2_POSE'),
     };
@@ -319,14 +313,16 @@ export function evaluatePortraitStep2(
   const direction = arrowDirection(worstLive, worstTarget);
   return {
     aligned: false,
-    error: Math.max(0.07, maxNorm),
+    templateGroups,
+    comparedGroups,
+    maxAngleDeg,
     arrows,
     step: step('pose-adjust', `${worstLabel}再靠近虚线一点`, direction, false, 'STEP2_POSE'),
   };
 }
 
 export function isStep2ExitMisaligned(resultValue: PortraitStep2Result): boolean {
-  return resultValue.error >= 0.14 || !resultValue.aligned && resultValue.error >= 0.14;
+  return resultValue.maxAngleDeg != null && exceeds(resultValue.maxAngleDeg, POSE_ANGLE_EXIT_DEG);
 }
 
 function arrowDirection(from: PoseKeypoint | null, to: PoseKeypoint | null): GuidanceDirection | null {
@@ -346,15 +342,6 @@ function arrowDirection(from: PoseKeypoint | null, to: PoseKeypoint | null): Gui
 
 function formatZoom(zoom: number): string {
   return Number.isInteger(zoom) ? `${zoom}x` : `${zoom.toFixed(1)}x`;
-}
-
-function result(
-  aligned: boolean,
-  error: number,
-  person: PersonObservation | null,
-  stepValue: GuidanceStep,
-): PortraitStep1Result {
-  return { aligned, error, person, step: stepValue };
 }
 
 function step(
