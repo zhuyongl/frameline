@@ -48,9 +48,16 @@ jobs:
           cache-dependency-path: |
             app/package-lock.json
             app/modules/frameline-vision/android/build.gradle
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install Android SDK components
         run: |
+          sdkmanager --version
           sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.31.6"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          test -x "$ANDROID_HOME/cmake/3.31.6/bin/cmake"
+          test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties"
       - name: Install dependencies and run checks
         run: |
           npm ci
