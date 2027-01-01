@@ -137,6 +137,11 @@ app/assets/models/*.part
 
 # --- Logs / temp ---
 *.log
+/.tmp/
 tmp/
 temp/
 .cache/
+
+# --- Local data and helper files ---
+/data/*
+!/data/.gitkeep

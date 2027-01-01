@@ -1,21 +1,23 @@
 # 定格线 App · v1.0 开发与验证
 
-React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 连接 Android 真机热调试，iOS 通过 GitHub Actions 打包无签名 `.ipa` 并使用 Windows 端 Sideloadly 自签安装到主力 iPhone 验证。全项目统一遵循[功能现状](../docs/OPTIMIZATION_PLAN.md#status)、[四阶段排期](../docs/OPTIMIZATION_PLAN.md#roadmap)与[真机验收清单](../docs/OPTIMIZATION_PLAN.md#release)。
+React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 连接 Android 真机热调试，iOS 通过 GitHub Actions 打包无签名 `.ipa` 并使用 Windows 端 Sideloadly 自签安装到主力 iPhone 验证。全项目统一遵循[功能现状](../docs/ROADMAP.md#status)、[版本与阶段排期](../docs/ROADMAP.md#roadmap)与[真机验收清单](../docs/ROADMAP.md#release)。
 
-## 当前实现与待办
+## 模块与调试入口
 
-| 目录 | 当前实现（Phase 1 待验收） | v1.0 剩余工作 |
+**v1.0** 以预训练模型、系统能力和规则覆盖核心拍摄流程。**v1.5** 在同一交互下分项替换构图和推荐模型，训练入口见[模型手册](../docs/MODEL_TRAINING.md#upgrade)。[双端基线包](../docs/ROADMAP.md#baseline)和 [Android 首轮修复包](../docs/ROADMAP.md#android-build)分开验收。
+
+| 目录 | 职责与已接入能力 | 验证重点 |
 | --- | --- | --- |
 | [camera](src/camera/) | 三模式、3s/10s 倒计时、持久暂存与后台队列 | 验证队列满、低空间、权限异常与中断恢复 |
-| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | Android MediaPipe + MobileCLIP，iOS Apple Vision | 同机对比 lite / full，GitHub Actions + Sideloadly 冒烟。Phase 2 按平台验证 CACNet / GAIC |
+| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | 双端按需帧输出，Android 限尺寸 RGBA、MediaPipe Full、MobileCLIP，iOS Apple Vision | Phase 2 验证 Android 内存帧，同机对比 Lite / Full。Phase 4 再按平台验证 CACNet 与 GAIC |
 | [engine](src/engine/) | 双端统一采样调度、智能分流、镜像、人像两步引导与风景规则 | 实测 3～5 Hz、发热和切换稳定性 |
 | [overlay](src/overlay/) | 三层底栏、参考叠影、轮廓常驻、双层描边与最近拍摄 | 验证单手操作、强光下的可见性与保存提示 |
-| [storage](src/storage/) 与 [import](src/import/) | 模板包、相册导入与[去定位副本](../docs/TECH_DESIGN.md#reference-copy) | Phase 1 验证缺场景模型手动入库，Phase 2 补齐模板景别和向量补算 |
-| [types](src/types/) | 三模式意图、参考状态、模板和 A/B 适配器类型 | Phase 2 扩展构图评估接口 |
+| [storage](src/storage/) 与 [import](src/import/) | 模板包、相册导入与[去定位副本](../docs/ARCHITECTURE.md#reference-copy) | Phase 1 验证缺场景模型手动入库，Phase 3 补齐模板景别和向量补算 |
+| [types](src/types/) | 三模式意图、参考状态、模板和 A/B 适配器类型 | Phase 4 扩展构图评估，Phase 5 统一校验与回退 |
 
-### 当前操作（Phase 1）
+### 核心操作
 
-- **相机**：支持设备可用的 `0.5× / 1× / 2× / 3×` 焦段与 `4:3 / 3:4 / 16:9 / 1:1` 画幅；支持点按对焦、拖动调曝光、长按锁 AE/AF、辅助线显隐切换，辅助层不写入系统相册照片。
+- **相机**：支持设备可用的 `0.5× / 1× / 2× / 3×` 焦段与 `4:3 / 3:4 / 16:9 / 1:1` 画幅；支持点按对焦、拖动调曝光、长按请求设备支持的 AE / AF 锁定、辅助线显隐切换，辅助层不写入系统相册照片。
 - **风景与人像**：风景提供水平线、三分/对称/黄金/引导线、主体点选与焦段建议；人像提供 28 张内置模板、自动推荐、先构图后姿势与裁切提醒，无可比关节时提示「仅参考构图」。
 - **导入**：从相册选图，合照可点选主角，无人照转为风景参考；也可加载[个人离线模板包](assets/templates/user/README.md)。
 - **智能模式**点人物锁定主角，点空白仅对焦。要指定静物落点，先切到风景模式。
@@ -24,7 +26,7 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 
 ## 本地运行
 
-建议使用 Node.js 22.13 以上的 22.x 版本。新增 Worklets 原生依赖后，两端均需重建开发包。原生相机热调试使用 Dev Client，不能用 Expo Go。
+Android 开启开发者选项和 USB 调试后，用数据线连接 Windows，确认 `adb devices` 显示设备在线。建议使用 Node.js 22.13 以上的 22.x 版本。新增 Worklets 原生依赖后，两端均需重建开发包。原生相机热调试使用 Dev Client，不能用 Expo Go。
 
 ```bat
 cd /d D:\frameline\app
@@ -77,7 +79,7 @@ npm run build:apk
 ### 模型、打包和校验
 
 1. [下载脚本](scripts/fetch-models.mjs)按[模型清单](scripts/android-models.json)检查 `assets/models/`。姿态使用 `pose_landmarker_full.task`，场景检索使用 `mobileclip_s0_vision.onnx`。缓存缺失或校验不符时从 Google 和 Hugging Face 下载。网络受限时可手动放入同一版本文件，重跑命令。任一模型校验失败都会停止打包。
-2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只在源目录存在时随包分发。默认两个基础模型不包含 Phase 2 候选构图模型。
+2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只在源目录存在时随包分发。默认两个基础模型不包含 Phase 4 候选构图模型。
 3. 生成后检查压缩包、清单、DEX、ARM64 推理库、Release JS 和包内两个模型的 SHA-256。为防止 R8 误删原生推理依赖，检查 DEX 是否保留 ONNX 的 `TensorInfo`、`OnnxTensor`、`NodeInfo` 类型描述符。APK 额外检查签名、应用标识 `com.frameline.app` 和调试标记。通过后才替换对应交付文件。构建失败时目录中可能仍有上一次的包，请核对命令结果。
 
 ### GitHub Actions
@@ -95,9 +97,21 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'APK 校�
 真机验收时关闭 Metro 并断网冷启动，确认相机预览、姿态关键点、场景检索和拍照保存都正常。记录 APK 摘要、设备和系统版本，再做以下压测。
 
 <a id="guide-checks"></a>
-## Phase 1 取景辅助真机验证
+## 手机取景与拍摄验证
 
-用上面的 Release APK 断网启动，先将辅助等级设为「显示」。以下项目需要在手机上确认，自动测试仅覆盖计算和状态分支。
+<a id="phase2-smoke"></a>
+
+### Android 智能模式首轮复测
+
+1. 使用 [Android 首轮修复包](../docs/ROADMAP.md#android-build)，记下 APK 摘要、机型和系统。冷启动智能模式，确认能直接取景、移动、拍照并在相册看到照片。先观察原来的问题是否还会出现。
+2. 静置平放对桌面，再切风景。两种模式都不应反复提示立起，也不应把平放判成水平锁定。竖起对远景后缓慢倾斜，检查水平仪能否恢复。
+3. 让单人进入再离开，检查人物位置、引导和空镜切换。在同一场景切到“隐藏”对照流畅度，再恢复辅助。若稳定，可打开设置中的“性能压测浮层”，记录采样、有效姿态和分析 P95。切到后台再返回，确认能重新取景和保存。
+
+Android 若在智能取景时卡顿或退出，请先转到[Phase 2.1 采集与分组诊断](../docs/ROADMAP.md#p21)。记录机型、系统、构建号、平放或竖握、首帧和退出时间，不要求在故障包上反复做长测。工作区的水平反馈与暂停改动要用新包复验。
+
+### Phase 1 取景辅助回归
+
+复查旧包用[Phase 1 基线记录](../docs/ROADMAP.md#baseline)核对构建号和摘要。[Phase 2 首轮修复记录](../docs/ROADMAP.md#android-build)仅对应指定的本地 Android APK。后续 APK 和 IPA 分别核对各自的原包摘要，iOS 自签后另记安装结果。使用 Release APK 或自签后的 IPA 断网启动，将辅助等级设为「显示」。下表是取景专项速查，完整验收还包括权限、保存恢复、参考与性能。
 
 | 操作 | 预期 |
 | --- | --- |
@@ -111,7 +125,7 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'APK 校�
 
 ## Android 连续拍摄压测（Windows）
 
-Phase 3 验收要求在 Android 真机完成 30 分钟连续取景与间歇拍照压测（日常开发可先做 10～15 分钟冒烟），确认预览不冻住、切后台/隐藏辅助后推理立即停止：
+[Phase 2.7](../docs/ROADMAP.md#p27)先做双端 15 分钟实测。Phase 6 使用最终 Android Release 做 30 分钟连续取景与间歇拍照，确认预览流畅、隐藏或后台停发分析、恢复时无过期结果。以下 Dev Client 命令仅用于开发定位。正式验收使用上方 Release 安装包，断开 Metro，按同一流程记录。
 
 1. 连接 USB 调试真机：`adb devices`
 2. 原生改动后先重编安装：`cd /d D:\frameline\app && npx expo run:android --device`
@@ -124,7 +138,7 @@ adb shell dumpsys thermalservice
 adb shell dumpsys battery
 ```
 
-记录 `TOTAL PSS` 是否稳定、温升是否触发合理降频、快门响应及 T01～T08 走查结果（见[真机验收清单](../docs/OPTIMIZATION_PLAN.md#mobile-tests)）。
+记录进程 TOTAL PSS、热状态、快门反馈、相册对账和降级恢复。电池温度仅作辅助记录。处理 Hz、有效姿态 Hz 与预览 FPS 分开记录。新包显示最近最多 60 个任务的分析 P95，截图无法推算整段实测或输入响应 P95。按[报告表](../docs/ROADMAP.md#report)登记，再复测 [T01～T08](../docs/ROADMAP.md#mobile-tests)。
 
 <a id="ios-ipa"></a>
 
@@ -136,10 +150,10 @@ adb shell dumpsys battery
 2. 在 **Actions → Build Unsigned iOS IPA → Run workflow** 选择待测提交所在分支和 `Release`。Release 内置 JS，可脱离 Metro 启动。Debug 用于连接开发服务器，不计入离线验收。
 3. 使用 `macos-26`、Xcode 26.6、Node 22 和 iOS 16.4 以上真机。[Expo SDK 58](https://docs.expo.dev/versions/latest/) 要求 Xcode 26.4 或以上。若镜像更新导致指定路径失效，对照 [Runner 清单](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)更新 DEVELOPER_DIR。
 4. 工作流依次执行 npm ci、类型检查、单测、Expo Prebuild、Pods 安装与真机 Archive。使用应用同名 Scheme，不需要上传 Apple ID、证书或描述文件。无需下载 Android 模型。产物检查覆盖 ARM64、iPhoneOS、权限、应用标识、ZIP 完整性及 Release 的 main.jsbundle。
-5. 从 Artifacts 下载 `FrameLine-ios-Release-unsigned-ipa` 并解压外层 ZIP。保留 IPA 文件本身及同目录校验文件，在 PowerShell 中执行以下命令。
+5. 从 Artifacts 下载 `FrameLine-ios-Release-unsigned-ipa`，将外层 ZIP 中的 IPA 原件与校验文件解压到仓库根目录下的 `dist/ios/`。在仓库根目录打开 PowerShell，签名前执行以下命令。
 
 ```powershell
-$file = 'FrameLine-unsigned-Release.ipa'
+$file = 'dist/ios/FrameLine-unsigned-Release.ipa'
 $expected = ((Get-Content -Raw "$file.sha256") -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'IPA 校验失败，请重新下载' }
 ```
@@ -162,4 +176,4 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'IPA 校�
 | 横竖屏和四画幅切换，后台恢复，连续开关参考库 | 无旧帧回填、卡住或相机持续报错，快门可用。若降级到普通拍照，实时分析仍记未通过 |
 | 无场景模型时导入私人参考 | Apple Vision 正常时可手选、叠影、重启恢复和删除。待编码条目不进入自动推荐 |
 
-记录提交号、设备、iOS 版本、IPA 哈希、有效帧频、延迟、温升和异常日志。详细分工见[Phase 1 计划](../docs/OPTIMIZATION_PLAN.md#stage-1)。
+记录提交号、设备、iOS 版本、IPA 哈希、有效帧频、延迟、温升和异常日志。详细分工见[Phase 1 计划](../docs/ROADMAP.md#stage-1)。 Phase 2 复查新帧、资源释放和恢复，Phase 6 换用正式候选包重复走查。

@@ -1,22 +1,24 @@
-# 定格线 v1.0 · A/B 对照实验（Google Colab）
+# 定格线 A/B 对照实验与 v1.5 训练入口
 
-本目录已有 A 构图打分与 B 场景到姿势双塔对照脚本。Phase 0 已加入来源量纲、同源分组和独立留出评估。v1.0 以几何规则为基础，Phase 2 评估 CACNet / GAIC，未通过则保留规则与手动参考。GAICD 轻量自训留到 v1.5，路线 D 与蒸馏按需研究。详见[模型训练手册](../../docs/MODEL_TRAINING.md)与[开发计划](../../docs/OPTIMIZATION_PLAN.md)。
+本目录已有 A 构图打分与 B 场景到姿势双塔对照脚本。Phase 0 已加入来源量纲、同源分组和按组独立验证。v1.0 使用预训练模型和规则，Phase 4 评估 CACNet / GAIC，Phase 5 约定模型校验和数据授权。无需运行本目录的训练即可交付 v1.0。
+
+**v1.5 阶段**　7 数据与标注 → 8 构图 → 9 推荐 → 10 导出与可选蒸馏 → 11 可选动作与偏好 → 12 同机验收。下方命令只对应已实现的 A/B 实验。完整设计见[训练手册](../../docs/MODEL_TRAINING.md#upgrade)与[开发计划](../../docs/ROADMAP.md#stage-7)。
 
 **没有把任何训练权重提交进仓库。** 如果手机里没有 `composition_head.onnx` / `pose_tower.onnx`，App 继续使用规则构图分。场景编码器可用时采用 MobileCLIP 点积检索，否则保留手选模板。
 
-**进阶规划**。v1.5+ 再按需在 `tools/training/route_d/` 下建设候选框微调与可选蒸馏管线。已有 A/B 模型与候选框构图模型的图像输入不兼容，模型文件版本和 App 发布号分别记录。
+**v1.5 自研训练规划**：后续在 `tools/training/route_d/` 下建设构图建议框微调、个性化推荐与可选蒸馏管线。已有 A/B 模型与候选框构图模型的图像输入不兼容，模型文件版本和 App 发布号分别记录。
 
 **使用限制**　下列命令用于复现已有实验。正式对照前须按下方[分组清单](#groups)准备来源量纲与分组 CSV，且仅在允许外部处理的情况下将数据上传 Colab。
 
 ## 手机怎么加载
 
-安卓会在每次进入人像 / 风景模式（或重启 App）时，按下面顺序读取自训练 ONNX：
+以下是 Android A/B 实验加载路径。原生模块准备时按顺序查找文件，单纯切换拍摄模式不保证重新加载。iOS 尚未实现该训练头加载路径。
 
 1. 应用私有目录 `files/frameline-trained/`
 2. 外部应用目录 `Android/data/com.frameline.app/files/frameline-trained/`
 3. 安装包里的 `assets/frameline-models/`（把文件放到电脑上的 `app/assets/models/` 后重新编译 Dev Client）
 
-`files/frameline-models/` 是 App 自己的工作副本，不要往这里放文件。替换 `frameline-trained/` 里的同名文件后，重新进入模式或重启 App 就会用新文件。从你放入的位置删掉文件后，App 重新检查其他来源。所有来源都缺失时，清理工作副本并恢复默认评分或检索路径。
+`files/frameline-models/` 是 App 自己的工作副本，不要往这里放文件。替换 `frameline-trained/` 里的同名文件后，重启 App 并核对实际加载状态和来源。从你放入的位置删掉文件后，App 重新检查其他来源。所有来源都缺失时，清理工作副本并恢复默认评分或检索路径。
 
 需要的文件名：
 
@@ -118,7 +120,7 @@ cd tools
 python -m training.route_b.train --demo --epochs 2 --output /tmp/route_b
 ```
 
-仅在留出集内用场景向量检索姿势。Hit@3 是前三名命中至少一个正例的查询占比。Recall@3 是每条查询找回的正例占比的平均值。两者在每个查询只有一个正例时相等。报告同时记录训练、验证对数及验证正例类别数。见[检索评估方案](../../docs/MODEL_TRAINING.md#baselines)。
+仅在验证集（`val`）内用场景向量检索姿势。封存测试集不参与这一步。Hit@3 是前三名命中至少一个正例的查询占比。Recall@3 是每条查询找回的正例占比的平均值。两者在每个查询只有一个正例时相等。报告同时记录训练、验证对数及验证正例类别数。见[检索评估方案](../../docs/MODEL_TRAINING.md#baselines)。
 
 ## 本地单测
 

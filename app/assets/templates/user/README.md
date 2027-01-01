@@ -5,4 +5,4 @@
 1. 在仓库根目录执行 `python tools/sync_user_pack.py --input <模板包目录>`，然后重新编译 Dev Client。
 2. 把模板包放到手机文档目录 `frameline-user-pack/`（需包含 `templates.json` 与 `thumbs/`），下次打开 App 时加载。
 
-手机相册导入也已实现，导入结果独立存放在 `frameline-imported/`。离线个人包和手机导入可同时使用，均不自动成为训练数据。Phase 2 将进一步支持缺场景模型时的纯手动参考入库，见[功能清单](../../../../docs/OPTIMIZATION_PLAN.md#status)。
+手机相册导入结果独立存放在 `frameline-imported/`。姿态模块可用而缺少场景模型时已有手动入库路径。v1.0 Phase 3 计划补齐无姿态模块时的纯图片导入与场景向量补算。个人包和手机参考均不自动进入 v1.5 训练集。详见[功能清单](../../../../docs/ROADMAP.md#status)。
