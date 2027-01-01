@@ -10,6 +10,8 @@ export interface NormalizedPoint {
 export interface LockedSubjectPoint extends NormalizedPoint {
   /** 点按发生时的拍摄模式。 */
   mode: CaptureMode;
+  /** 同一位置重复点选也必须建立新轨迹。 */
+  selection?: number;
 }
 
 export interface FocusIndicatorState {

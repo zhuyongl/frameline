@@ -2,7 +2,7 @@
   "expo": {
     "name": "定格线",
     "slug": "frameline",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -10,6 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
+      "buildNumber": "2",
       "bundleIdentifier": "com.frameline.app",
       "requireFullScreen": true,
       "infoPlist": {
@@ -27,6 +28,7 @@
     },
     "android": {
       "package": "com.frameline.app",
+      "versionCode": 2,
       "permissions": [
         "android.permission.CAMERA"
       ],

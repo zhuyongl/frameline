@@ -16,6 +16,7 @@ const SHAKE_DEG_PER_SEC = 85;
 
 export interface HorizonState extends HorizonReading {
   shaking: boolean;
+  overhead?: { x: number; y: number };
 }
 
 export interface HorizonFeed {
@@ -60,11 +61,13 @@ export function useHorizonFeed(enabled: boolean): HorizonFeed {
     let lastRoll = 0;
     let lastShaking = false;
     let lastReliable = false;
+    let reliableSamples = 0;
     DeviceMotion.setUpdateInterval(UPDATE_MS);
     // 传感器不可用或权限被拒绝时保留拍摄，不复用上一次有效倾角。
     let lastReadingAt = 0;
     const invalidate = () => {
       if (currentRef.current === IDLE_HORIZON) return;
+      reliableSamples = 0;
       lastReliable = false;
       lastShaking = false;
       filterRef.current.reset();
@@ -85,9 +88,13 @@ export function useHorizonFeed(enabled: boolean): HorizonFeed {
         invalidate();
         return;
       }
-      const reading = computeHorizonRoll(gravity);
+      const magnitude = Math.hypot(gravity.x, gravity.y, gravity.z);
+      if (magnitude < 7 || magnitude > 12.5) { invalidate(); return; }
+      const reading = computeHorizonRoll(gravity, lastReliable);
+      reliableSamples = reading.reliable ? Math.min(3, reliableSamples + 1) : 0;
+      reading.reliable = reliableSamples === 3;
       lastReadingAt = Date.now();
-      if (reading.reliable !== lastReliable) filterRef.current.reset();
+      if (reading.reliable !== lastReliable || reading.hold !== currentRef.current.hold) filterRef.current.reset();
       const rollDeg = reading.reliable ? filterRef.current.next(reading.rollDeg) : 0;
       const shaking = rotationRateMagnitude(measurement.rotationRate) >= SHAKE_DEG_PER_SEC;
       const now = Date.now();
@@ -102,6 +109,7 @@ export function useHorizonFeed(enabled: boolean): HorizonFeed {
       lastReliable = reading.reliable;
       notify({
         ...reading,
+        ...(!reading.reliable && Math.hypot(gravity.x, gravity.y) < 2.4 && gravity.z < -8 ? { overhead: { x: gravity.x, y: -gravity.y } } : {}),
         rollDeg,
         shaking,
       });

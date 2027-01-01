@@ -60,10 +60,10 @@ export function visibleFrameRect(width: number, height: number, aspect: number) 
 }
 
 /** 只将限尺寸的分析图交给 Android NativeModule，拒绝异常分辨率或格式。 */
-export function analysisSize(width: number, height: number) {
+export function analysisSize(width: number, height: number, limit = 480) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
     throw new Error('相机帧尺寸无效');
   }
-  const ratio = Math.min(1, 480 / Math.max(width, height));
+  const ratio = Math.min(1, Math.min(480, Math.max(1, limit)) / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * ratio)), height: Math.max(1, Math.round(height * ratio)) };
 }

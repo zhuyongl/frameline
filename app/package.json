@@ -1,6 +1,6 @@
 {
   "name": "frameline-app",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "定格线（FrameLine）移动端：实时构图与姿势引导相机",
   "license": "Apache-2.0",
@@ -16,7 +16,7 @@
     "ios": "expo start --dev-client",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/overlay/guides.test.ts src/camera/horizon.test.ts src/camera/aspect.test.ts src/camera/libraryPermission.test.ts src/camera/intentMigration.test.ts src/camera/countdown.test.ts src/camera/captureQueueCore.test.ts src/camera/previewGesture.test.ts src/camera/focusLock.test.ts src/engine/hysteresis.test.ts src/engine/landscape.test.ts src/engine/landscapeFsm.test.ts src/engine/landscapeAdvice.test.ts src/engine/portrait.test.ts src/engine/portraitFsm.test.ts src/engine/portraitPitch.test.ts src/engine/portraitWarnings.test.ts src/engine/mirror.test.ts src/engine/smartRoute.test.ts src/storage/parseTemplates.test.ts src/storage/templateLibrary.test.ts src/vision/frameStats.test.ts src/vision/frameScheduler.test.ts src/vision/poseSelect.test.ts src/vision/poseRetriever.test.ts src/vision/sceneChange.test.ts src/vision/sampling.test.ts src/vision/visionStatus.test.ts src/import/geometry.test.ts src/vision/compositionScorer.test.ts src/vision/trainedPoseRetriever.test.ts",
+    "test": "tsx --test src/vision/v1.test.ts src/overlay/guides.test.ts src/camera/horizon.test.ts src/camera/aspect.test.ts src/camera/libraryPermission.test.ts src/camera/intentMigration.test.ts src/camera/countdown.test.ts src/camera/captureQueueCore.test.ts src/camera/previewGesture.test.ts src/camera/focusLock.test.ts src/engine/hysteresis.test.ts src/engine/landscape.test.ts src/engine/landscapeFsm.test.ts src/engine/landscapeAdvice.test.ts src/engine/portrait.test.ts src/engine/portraitFsm.test.ts src/engine/portraitPitch.test.ts src/engine/portraitWarnings.test.ts src/engine/mirror.test.ts src/engine/smartRoute.test.ts src/storage/parseTemplates.test.ts src/storage/templateLibrary.test.ts src/vision/frameStats.test.ts src/vision/frameScheduler.test.ts src/vision/poseSelect.test.ts src/vision/poseRetriever.test.ts src/vision/sceneChange.test.ts src/vision/sampling.test.ts src/vision/visionStatus.test.ts src/import/geometry.test.ts src/import/persistImported.test.ts src/vision/compositionScorer.test.ts src/vision/trainedPoseRetriever.test.ts",
     "fetch-models": "node scripts/fetch-models.mjs"
   },
   "dependencies": {

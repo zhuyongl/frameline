@@ -39,6 +39,8 @@ class FramelineVisionModule : Module() {
   private var sceneReady = false
   private var compositionReady = false
   private var poseTowerReady = false
+  private var poseProfile = "full"
+  private var lastVideoMs = -1L
   private var trainedChecked = false
   private var lastMessage = "尚未准备姿势识别"
   private val inferenceBusy = AtomicBoolean(false)
@@ -46,8 +48,37 @@ class FramelineVisionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FramelineVision")
 
+    AsyncFunction("resourcePressure") {
+      val context = appContext.reactContext
+      val info = android.app.ActivityManager.MemoryInfo()
+      context?.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
+      val thermal = if (android.os.Build.VERSION.SDK_INT >= 29)
+        context?.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: -1
+      else -1
+      when {
+        info.lowMemory -> "memory"
+        thermal >= 3 -> "hot"
+        thermal == 2 -> "warm"
+        thermal < 0 -> "unknown"
+        else -> "normal"
+      }
+    }
+
+    AsyncFunction("clearModelCache") {
+      clearModelCache()
+    }
+
     AsyncFunction("prepare") {
       prepareInternal()
+    }
+
+    AsyncFunction("hasLite") {
+      appContext.reactContext?.assets?.list("frameline-models")?.contains(LITE_FILENAME) == true
+    }
+
+    AsyncFunction("prepareProfile") { pose: Boolean, scene: Boolean, profile: String ->
+      require(profile in listOf("full", "lite", "full-video", "lite-video"))
+      prepareInternal(pose, scene, allowDownload = false, profile = profile)
     }
 
     AsyncFunction("prepareRealtime") { pose: Boolean, scene: Boolean ->
@@ -98,10 +129,20 @@ class FramelineVisionModule : Module() {
   }
 
   @Synchronized
+  private fun clearModelCache(): Boolean {
+    val context = appContext.reactContext ?: return false
+    releaseInternal()
+    val dir = File(context.filesDir, "frameline-models")
+    return listOf(POSE_FILENAME, CLIP_FILENAME, LITE_FILENAME).flatMap { listOf(it, "$it.part") }
+      .map { File(dir, it) }.map { !it.exists() || it.delete() }.all { it }
+  }
+
+  @Synchronized
   private fun prepareInternal(
     wantPose: Boolean = true,
     wantScene: Boolean = true,
     allowDownload: Boolean = true,
+    profile: String = "full",
   ): Map<String, Any?> {
     val context = appContext.reactContext ?: return statusMap("相机还没准备好，稍后再试姿势识别")
     val modelsDir = File(context.filesDir, "frameline-models")
@@ -109,11 +150,13 @@ class FramelineVisionModule : Module() {
       modelsDir.mkdirs()
     }
 
-    if (wantPose && !poseReady) {
-      val file = File(modelsDir, POSE_FILENAME)
-      copyAssetIfPresent(context, "frameline-models/pose_landmarker_full.task", file)
-      if (allowDownload && file.length() < 1_000_000L) downloadFirst(POSE_URLS, file)
-      poseReady = file.length() >= 1_000_000L && loadPose(file)
+    if (wantPose && (!poseReady || poseProfile != profile)) {
+      poseProfile = profile
+      lastVideoMs = -1L
+      val lite = profile.startsWith("lite")
+      val file = File(modelsDir, if (lite) LITE_FILENAME else POSE_FILENAME)
+      poseReady = verifiedAsset(context, file, if (lite) LITE_SHA else POSE_SHA,
+        if (allowDownload && !lite) POSE_URLS else emptyList()) && loadPose(file)
       android.util.Log.i("FrameLineVision", "pose ready=$poseReady")
     }
     if (!trainedChecked) {
@@ -122,9 +165,7 @@ class FramelineVisionModule : Module() {
     }
     if (wantScene && !sceneReady) {
       val file = File(modelsDir, CLIP_FILENAME)
-      copyAssetIfPresent(context, "frameline-models/mobileclip_s0_vision.onnx", file)
-      if (allowDownload && file.length() < 1_000_000L) downloadFirst(CLIP_URLS, file)
-      sceneReady = file.length() >= 1_000_000L && loadClip(file)
+      sceneReady = verifiedAsset(context, file, CLIP_SHA, if (allowDownload) CLIP_URLS else emptyList()) && loadClip(file)
       android.util.Log.i("FrameLineVision", "scene ready=$sceneReady")
     }
     lastMessage = when {
@@ -173,7 +214,10 @@ class FramelineVisionModule : Module() {
     return try {
       bitmap = frame ?: imagePath?.let(::decodeUprightBitmap) ?: return poseFailure("这一帧看不清，请再对准一些")
       mpImage = BitmapImageBuilder(bitmap).build()
-      val result = poseLandmarker!!.detect(mpImage)
+      val result = if (poseProfile.endsWith("-video")) {
+        lastVideoMs = maxOf(lastVideoMs + 1L, android.os.SystemClock.elapsedRealtime())
+        poseLandmarker!!.detectForVideo(mpImage, lastVideoMs)
+      } else poseLandmarker!!.detect(mpImage)
       val poses = result.landmarks().mapNotNull { pose ->
         if (pose.size < 33) {
           null
@@ -308,7 +352,7 @@ class FramelineVisionModule : Module() {
       val baseOptions = BaseOptions.builder().setModelAssetBuffer(buffer).build()
       val options = PoseLandmarker.PoseLandmarkerOptions.builder()
         .setBaseOptions(baseOptions)
-        .setRunningMode(RunningMode.IMAGE)
+        .setRunningMode(if (poseProfile.endsWith("-video")) RunningMode.VIDEO else RunningMode.IMAGE)
         .setNumPoses(4)
         .setMinPoseDetectionConfidence(0.35f)
         .setMinPosePresenceConfidence(0.35f)
@@ -434,6 +478,9 @@ class FramelineVisionModule : Module() {
     compositionReady = false
     poseTowerReady = false
 
+    // 正式测试包不启用开发机遗留的自训练头，避免旧编码器与内置向量混用。
+    val flags = appContext.reactContext?.applicationInfo?.flags ?: 0
+    if ((flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
     // frameline-models 只是工作副本。每次准备都按当前来源重同步：
     // 手机 frameline-trained/ 优先，其次是安装包 assets；来源都没有时删掉旧副本，回到 v1。
     syncTrainedModel(COMPOSITION_FILENAME, modelsDir)
@@ -545,6 +592,10 @@ class FramelineVisionModule : Module() {
   }
 
   companion object {
+    private const val LITE_FILENAME = "pose_landmarker_lite.task"
+    private const val LITE_SHA = "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+    private const val POSE_SHA = "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1"
+    private const val CLIP_SHA = "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
     private const val POSE_FILENAME = "pose_landmarker_full.task"
     private const val CLIP_FILENAME = "mobileclip_s0_vision.onnx"
     private const val COMPOSITION_FILENAME = "composition_head.onnx"
@@ -598,40 +649,47 @@ private fun closeQuietly(image: MPImage?) {
   }
 }
 
-private fun copyAssetIfPresent(context: android.content.Context, assetPath: String, dest: File) {
-  if (dest.exists() && dest.length() > 1_000_000L) {
-    return
-  }
-  try {
-    context.assets.open(assetPath).use { input ->
-      FileOutputStream(dest).use { output -> input.copyTo(output) }
-    }
-  } catch (_: Throwable) {
-    // 安装包里没有预置模型时，后续走下载缓存。
-  }
-}
-
-private fun downloadFirst(urls: List<String>, dest: File) {
-  val tmp = File(dest.absolutePath + ".part")
-  for (url in urls) {
-    try {
-      downloadToFile(url, tmp)
-      if (tmp.exists() && tmp.length() > 1_000_000L) {
-        if (dest.exists()) {
-          dest.delete()
-        }
-        tmp.renameTo(dest)
-        return
+// 仅接受清单中的模型；完整写入并校验后才在同一目录原子替换，异常时保留原件。
+private fun verifiedAsset(context: android.content.Context, dest: File, sha: String, urls: List<String>): Boolean {
+  fun valid(file: File): Boolean = runCatching {
+    if (!file.isFile || file.length() < 1_000_000L) return false
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+      val block = ByteArray(64 * 1024)
+      while (true) {
+        val count = input.read(block)
+        if (count < 0) break
+        digest.update(block, 0, count)
       }
-    } catch (_: Throwable) {
+    }
+    digest.digest().joinToString("") { "%02x".format(it) } == sha
+  }.getOrDefault(false)
+  if (valid(dest)) return true
+  val tmp = File(dest.absolutePath + ".part")
+  for (source in listOf("") + urls) {
+    try {
+      if (source.isEmpty()) {
+        context.assets.open("frameline-models/${dest.name}").use { input ->
+          FileOutputStream(tmp).use { output -> input.copyTo(output) }
+        }
+      } else downloadToFile(source, tmp)
+      if (valid(tmp)) {
+        android.system.Os.rename(tmp.absolutePath, dest.absolutePath)
+        return true
+      }
+    } catch (_: Exception) {
+      // 尝试下一来源；实时分析仅允许包内来源。
+    } finally {
       tmp.delete()
     }
   }
+  return false
 }
 
 private fun downloadToFile(url: String, dest: File) {
   var current = url
   repeat(5) {
+    require(URL(current).protocol == "https")
     val connection = (URL(current).openConnection() as HttpURLConnection).apply {
       instanceFollowRedirects = false
       connectTimeout = 20000

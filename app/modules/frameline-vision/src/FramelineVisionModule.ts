@@ -40,7 +40,11 @@ export interface NativeScoreResult {
 
 declare class FramelineVisionModule extends NativeModule<{}> {
   prepare(): Promise<NativePrepareResult>;
-  // 仅 Android 原生模块提供直接内存输入。
+  // 仅 Android 原生模块提供直接内存输入与诊断开关。
+  hasLite?(): Promise<boolean>;
+  prepareProfile?(pose: boolean, scene: boolean, profile: 'full' | 'lite' | 'full-video' | 'lite-video'): Promise<NativePrepareResult & NativeTrainedModelsResult>;
+  resourcePressure?(): Promise<'normal' | 'unknown' | 'warm' | 'hot' | 'memory'>;
+  clearModelCache?(): Promise<boolean>;
   prepareRealtime?(pose: boolean, scene: boolean): Promise<NativePrepareResult & NativeTrainedModelsResult>;
   analyzeRgba?(pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean): Promise<NativeRealtimeResult>;
   detectPose(imagePath: string): Promise<NativePoseResult>;

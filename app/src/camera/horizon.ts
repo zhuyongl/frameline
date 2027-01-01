@@ -25,9 +25,10 @@ export interface HorizonReading {
 const RAD_TO_DEG = 180 / Math.PI;
 const MIN_PLANAR_GRAVITY = 2.4;
 
-export function computeHorizonRoll(gravity: GravitySample): HorizonReading {
+export function computeHorizonRoll(gravity: GravitySample, wasReliable = true): HorizonReading {
   const planar = Math.hypot(gravity.x, gravity.y);
-  const reliable = planar >= MIN_PLANAR_GRAVITY;
+  const magnitude = Math.hypot(planar, gravity.z);
+  const reliable = magnitude >= 7 && magnitude <= 12.5 && planar >= (wasReliable ? MIN_PLANAR_GRAVITY : 3);
   // 竖握水平时 atan2(0, g) = 0；右侧下沉时 x > 0，倾角为正。
   const gravityAngle = Math.atan2(gravity.x, -gravity.y);
   const snapped = Math.round(gravityAngle / (Math.PI / 2)) * (Math.PI / 2);
@@ -42,14 +43,14 @@ export function computeHorizonRoll(gravity: GravitySample): HorizonReading {
 
 /**
  * 由重力向量估计镜头俯仰。
- * 竖握平视时 z ≈ 0；仰拍时镜头朝上，按当前坐标系 z 为负。
+ * 竖握平视时 z ≈ 0；屏幕朝上时重力指向屏幕背面，z 为负，后摄俯拍。
  */
 export function computePitchDeg(gravity: GravitySample): number {
   const planar = Math.hypot(gravity.x, gravity.y);
   if (planar < 1e-3 && Math.abs(gravity.z) < 1e-3) {
     return 0;
   }
-  return Math.atan2(-gravity.z, Math.max(planar, 1e-3)) * RAD_TO_DEG;
+  return Math.atan2(gravity.z, Math.max(planar, 1e-3)) * RAD_TO_DEG;
 }
 
 function holdFromSnap(snapped: number): DeviceHold {

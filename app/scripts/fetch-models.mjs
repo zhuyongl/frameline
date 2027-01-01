@@ -10,6 +10,10 @@ import { pipeline } from 'node:stream/promises';
 const out = fileURLToPath(new URL('../assets/models/', import.meta.url));
 const models = JSON.parse(await readFile(new URL('./android-models.json', import.meta.url), 'utf8'));
 
+if (process.env.FRAMELINE_DIAGNOSTICS === '1') {
+  models.push(...JSON.parse(await readFile(new URL('./android-diagnostics.json', import.meta.url), 'utf8')));
+}
+
 async function matches(path, expected) {
   const hash = createHash('sha256');
   try {

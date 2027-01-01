@@ -61,6 +61,16 @@ class AndroidArchiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             android.verify_archive(self.package(corrupt=True), "release")
 
+    def test_unlisted_experimental_weights_are_debug_only(self):
+        for bundle in (False, True):
+            path = self.package(bundle=bundle)
+            with zipfile.ZipFile(path, "a") as archive:
+                prefix = "base/" if bundle else ""
+                archive.writestr(prefix + "assets/frameline-models/pose_tower.onnx", b"local")
+            android.verify_archive(path, "debug")
+            with self.assertRaisesRegex(ValueError, "pose_tower"):
+                android.verify_archive(path, "release")
+
     def test_missing_runtime(self):
         with self.assertRaisesRegex(KeyError, "libonnxruntime.so"):
             android.verify_archive(self.package(omit="lib/arm64-v8a/libonnxruntime.so"), "release")

@@ -1,10 +1,10 @@
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import {
   detectPoseFromImage,
   encodeSceneFromImage,
-  prepareNativeVision,
+  prepareRealtime,
 } from '../vision/nativeVision';
 import type { PoseKeypoint, TemplateSpec } from '../types';
 import {
@@ -14,12 +14,10 @@ import {
   plausiblePoses,
 } from './buildTemplate';
 import {
-  appendImportedTemplates,
+  commitImported, completeEmbedding, loadImportedTemplates,
   ensureImportedDirectories,
   importedOverlayFile,
-  importedOverlayRelativePath,
   importedThumbFile,
-  importedThumbRelativePath,
 } from './persistImported';
 import type { PickedPhoto } from './pickPhotos';
 
@@ -28,6 +26,8 @@ const OVERLAY_MAX_LONG_EDGE = 1280;
 export interface AnalyzedPhoto {
   id: string;
   sourceUri: string;
+  originalWidth: number;
+  originalHeight: number;
   workingUri: string;
   width: number;
   height: number;
@@ -59,124 +59,109 @@ async function retryBusy<T extends { message: string; ok: boolean }>(
   return last as T;
 }
 
-/**
- * 按方向旋正并重编码为去 EXIF/GPS 定位的本地中等分辨率副本（不放大低分辨率原图）。
- */
-async function writeCleanOverlayCopy(
-  sourceUri: string,
-  id: string,
-): Promise<{ uri: string; width: number; height: number }> {
-  await ensureImportedDirectories();
-  const probe = await manipulateAsync(sourceUri, [], { compress: 1, format: SaveFormat.JPEG });
-  const longEdge = Math.max(probe.width, probe.height);
-  const actions =
-    longEdge > OVERLAY_MAX_LONG_EDGE
-      ? [
-          probe.width >= probe.height
-            ? { resize: { width: OVERLAY_MAX_LONG_EDGE } }
-            : { resize: { height: OVERLAY_MAX_LONG_EDGE } },
-        ]
-      : [];
-  const encoded = await manipulateAsync(sourceUri, actions, {
-    compress: 0.86,
-    format: SaveFormat.JPEG,
-  });
-  const dest = importedOverlayFile(id);
-  const source = new File(encoded.uri);
-  if (dest.exists) {
-    dest.delete();
-  }
-  await source.copy(dest, { overwrite: true });
-  return { uri: dest.uri, width: encoded.width, height: encoded.height };
+function discardTemp(uri: string, source: string) {
+  if (uri === source) return;
+  try { const file = new File(uri); if (file.exists) file.delete(); } catch { /* 系统缓存可回收 */ }
 }
 
-async function writeThumbnail(cleanOverlayUri: string, id: string): Promise<string> {
-  await ensureImportedDirectories();
-  const thumb = await manipulateAsync(cleanOverlayUri, [{ resize: { width: 192 } }], {
-    compress: 0.72,
-    format: SaveFormat.JPEG,
-  });
-  const dest = importedThumbFile(id);
-  const source = new File(thumb.uri);
-  if (dest.exists) {
-    dest.delete();
-  }
-  await source.copy(dest, { overwrite: true });
-  return dest.uri;
+export function discardWorkingPhoto(photo: Pick<AnalyzedPhoto, 'workingUri' | 'sourceUri'> | null | undefined): void {
+  if (!photo) return;
+  discardTemp(photo.workingUri, photo.sourceUri);
+}
+
+async function resize(uri: string, width: number, height: number, edge: number) {
+  const actions = Math.max(width, height) > edge
+    ? [{ resize: width >= height ? { width: edge } : { height: edge } }] : [];
+  const image = await manipulateAsync(uri, actions, { compress: 0.86, format: SaveFormat.JPEG });
+  // 有些相册方向已旋正，但宽高仍来自原始 EXIF。
+  if (Math.max(image.width, image.height) <= edge) return image;
+  discardTemp(image.uri, uri);
+  return manipulateAsync(uri, [{ resize: image.width >= image.height ? { width: edge } : { height: edge } }],
+    { compress: 0.86, format: SaveFormat.JPEG });
 }
 
 export async function analyzeGalleryPhoto(photo: PickedPhoto, index: number): Promise<AnalyzedPhoto> {
-  const prepared = await prepareNativeVision();
-  if (!prepared.poseReady) {
-    throw new Error(prepared.message || '姿势识别暂不可用，请稍后再导入');
+  const working = await resize(photo.uri, photo.width, photo.height, 960);
+  try {
+    const prepared = await prepareRealtime(true, true).catch(() => null);
+    const pose = prepared?.poseReady
+      ? await retryBusy(() => detectPoseFromImage(working.uri)).catch(() => null) : null;
+    const scene = prepared?.sceneReady
+      ? await retryBusy(() => encodeSceneFromImage(working.uri)).catch(() => null) : null;
+    return {
+      id: nextImportId(Date.now(), index), sourceUri: photo.uri, workingUri: working.uri,
+      originalWidth: photo.width, originalHeight: photo.height,
+      width: working.width, height: working.height,
+      poses: pose?.ok ? plausiblePoses(pose.poses) : [],
+      embedding: scene?.ok ? scene.embedding : null,
+    };
+  } catch (error) {
+    discardTemp(working.uri, photo.uri);
+    throw error;
   }
-
-  // 临时工作图保留 <= 960 供推理，但存入私人库时基于原图生成 <= 1280 去定位叠影副本。
-  const working = await manipulateAsync(photo.uri, [{ resize: { width: 960 } }], {
-    compress: 0.86,
-    format: SaveFormat.JPEG,
-  });
-  const pose = await retryBusy(() => detectPoseFromImage(working.uri));
-  if (!pose.ok) {
-    throw new Error(pose.message || '这张照片暂时看不清');
-  }
-  // Apple Vision 姿态和私人参考叠影可独立于场景检索使用。
-  const scene = prepared.sceneReady
-    ? await retryBusy(() => encodeSceneFromImage(working.uri))
-    : null;
-  return {
-    id: nextImportId(Date.now(), index),
-    sourceUri: photo.uri,
-    workingUri: working.uri,
-    width: working.width,
-    height: working.height,
-    poses: plausiblePoses(pose.poses),
-    embedding: scene?.ok ? scene.embedding : null,
-  };
 }
 
-export async function commitPortraitImport(
-  photo: AnalyzedPhoto,
-  keypoints: PoseKeypoint[],
-): Promise<TemplateSpec> {
-  const overlay = await writeCleanOverlayCopy(photo.sourceUri, photo.id);
-  const thumbUri = await writeThumbnail(overlay.uri, photo.id);
-  const template = buildPortraitTemplate({
-    id: photo.id,
-    thumbUri,
-    overlayUri: overlay.uri,
-    overlayWidth: overlay.width,
-    overlayHeight: overlay.height,
-    keypoints,
-    embedding: photo.embedding,
+function commit(photo: AnalyzedPhoto, keypoints?: PoseKeypoint[]) {
+  return commitImported(photo.id, async () => {
+    await ensureImportedDirectories();
+    const overlay = importedOverlayFile(photo.id);
+    const dest = importedThumbFile(photo.id);
+    const image = await resize(photo.sourceUri, photo.originalWidth, photo.originalHeight, OVERLAY_MAX_LONG_EDGE);
+    try {
+      await new File(image.uri).copy(overlay, { overwrite: true });
+      const thumb = await manipulateAsync(image.uri, [{ resize: { width: Math.min(image.width, 192) } }],
+        { compress: 0.72, format: SaveFormat.JPEG });
+      try { await new File(thumb.uri).copy(dest, { overwrite: true }); }
+      finally { discardTemp(thumb.uri, image.uri); }
+      const fields = { id: photo.id, thumbUri: dest.uri, overlayUri: overlay.uri,
+        overlayWidth: image.width, overlayHeight: image.height, embedding: photo.embedding };
+      return keypoints ? buildPortraitTemplate({ ...fields, keypoints }) : buildLandscapeTemplate(fields);
+    } finally { discardTemp(image.uri, photo.sourceUri); }
   });
-  await appendImportedTemplates([
-    {
-      ...template,
-      thumbUri: importedThumbRelativePath(photo.id),
-      overlayUri: importedOverlayRelativePath(photo.id),
-    },
-  ]);
-  return { ...template, thumbUri, overlayUri: overlay.uri };
 }
 
-export async function commitLandscapeImport(photo: AnalyzedPhoto): Promise<TemplateSpec> {
-  const overlay = await writeCleanOverlayCopy(photo.sourceUri, photo.id);
-  const thumbUri = await writeThumbnail(overlay.uri, photo.id);
-  const template = buildLandscapeTemplate({
-    id: photo.id,
-    thumbUri,
-    overlayUri: overlay.uri,
-    overlayWidth: overlay.width,
-    overlayHeight: overlay.height,
-    embedding: photo.embedding,
-  });
-  await appendImportedTemplates([
-    {
-      ...template,
-      thumbUri: importedThumbRelativePath(photo.id),
-      overlayUri: importedOverlayRelativePath(photo.id),
-    },
-  ]);
-  return { ...template, thumbUri, overlayUri: overlay.uri };
+// 临时参考只使用本应用重新编码的缓存，永远不删除相册传入的 URI。
+export async function sessionReference(photo: AnalyzedPhoto, selected: number | null) {
+  const image = await resize(photo.sourceUri, photo.originalWidth, photo.originalHeight, OVERLAY_MAX_LONG_EDGE);
+  const temp = new File(Paths.cache, 'frameline-session-' + photo.id + '.jpg');
+  try {
+    await new File(image.uri).copy(temp, { overwrite: true });
+    const fields = { id: 'session-' + photo.id, thumbUri: temp.uri, overlayUri: temp.uri,
+      overlayWidth: image.width, overlayHeight: image.height, embedding: null };
+    return selected === null ? buildLandscapeTemplate(fields)
+      : buildPortraitTemplate({ ...fields, keypoints: photo.poses[selected]! });
+  } finally { discardTemp(image.uri, photo.sourceUri); }
+}
+
+export function cleanSessionFiles() {
+  try {
+    for (const entry of Paths.cache.list()) {
+      if (entry instanceof File && /^frameline-session-import-\d+-\d+\.jpg$/.test(entry.name)) entry.delete();
+    }
+  } catch { /* 仅清理上次异常退出留下的临时参考 */ }
+}
+
+export function discardSessionReference(item: TemplateSpec) {
+  if (!/^session-import-\d+-\d+$/.test(item.id)) return;
+  discardTemp(new File(Paths.cache, 'frameline-' + item.id + '.jpg').uri, '');
+}
+
+export function commitPortraitImport(photo: AnalyzedPhoto, keypoints: PoseKeypoint[]): Promise<TemplateSpec> {
+  return commit(photo, keypoints);
+}
+
+export function commitLandscapeImport(photo: AnalyzedPhoto): Promise<TemplateSpec> {
+  return commit(photo);
+}
+
+export async function repairEmbeddings(cancelled: () => boolean) {
+  const pending = (await loadImportedTemplates()).filter(t => t.embeddingPending && t.overlayUri);
+  if (!pending.length || cancelled() || !(await prepareRealtime(false, true)).sceneReady) return 0;
+  let count = 0;
+  for (const item of pending) {
+    if (cancelled()) break;
+    const result = await retryBusy(() => encodeSceneFromImage(item.overlayUri!)).catch(() => null);
+    if (result?.ok && result.embedding && !cancelled() && await completeEmbedding(item, result.embedding)) count++;
+  }
+  return count;
 }

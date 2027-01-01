@@ -49,4 +49,18 @@ describe('multi-person pose selection', () => {
     });
     assert.equal(next.keypoints, movedRight);
   });
+  it('never substitutes a distant passerby or reuses an expired track', () => {
+    const tap = { x: 0.25, y: 0.5 };
+    const person = personAt(tap.x, tap.y, 0.6);
+    const start = selectPose({ poses: [person], tap, previous: null, tapChanged: true, now: 0 });
+    const follow = (poses: PoseKeypoint[][], now: number) =>
+      selectPose({ poses, tap, previous: start.track, tapChanged: false, now });
+    const lost = follow([personAt(0.8, 0.5, 0.6)], 300);
+    assert.equal(lost.status, 'missing');
+    assert.equal(lost.keypoints, null);
+    assert.equal(follow([person], 2999).status, 'locked');
+    assert.equal(follow([person], 3000).status, 'reselect');
+    assert.equal(follow([person, person], 900).status, 'reselect');
+    assert.equal(selectPose({ poses: [person, person], tap: null, previous: null, tapChanged: false }).status, 'multiple');
+  });
 });

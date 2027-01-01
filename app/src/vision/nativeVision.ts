@@ -24,7 +24,12 @@ export interface VisionSceneResult {
   message: string;
 }
 
+export type PoseProfile = 'full' | 'lite' | 'full-video' | 'lite-video';
 interface NativeVisionModule {
+  hasLite?(): Promise<boolean>;
+  prepareProfile?(pose: boolean, scene: boolean, profile: PoseProfile): Promise<VisionPrepareResult & NativeTrainedModelsResult>;
+  resourcePressure?(): Promise<import('./loadPolicy').Pressure>;
+  clearModelCache?(): Promise<boolean>;
   prepareRealtime?(pose: boolean, scene: boolean): Promise<VisionPrepareResult & NativeTrainedModelsResult>;
   analyzeRgba?(pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean): Promise<NativeRealtimeResult>;
   prepare(): Promise<{ poseReady: boolean; sceneReady: boolean; message: string }>;
@@ -57,6 +62,15 @@ function loadNativeModule(): NativeVisionModule | null {
 
 const nativeModule = loadNativeModule();
 
+export async function readPressure() {
+  try { return (await nativeModule?.resourcePressure?.()) ?? 'unknown'; }
+  catch { return 'unknown' as const; }
+}
+
+export async function clearModelCache() {
+  return await nativeModule?.clearModelCache?.() ?? false;
+}
+
 export function isNativeVisionAvailable(): boolean {
   return nativeModule != null;
 }
@@ -85,15 +99,24 @@ export async function prepareNativeVision(): Promise<VisionPrepareResult> {
   }
 }
 
-export async function prepareRealtime(pose: boolean, scene: boolean) {
+export async function hasLite() {
+  return await nativeModule?.hasLite?.() ?? false;
+}
+
+export async function prepareRealtime(pose: boolean, scene: boolean, profile: PoseProfile = 'full') {
   if (Platform.OS === 'android') {
     if (!nativeModule?.prepareRealtime || !nativeModule.analyzeRgba) {
       throw new Error('当前原生包不支持内存帧，请更新安装包');
     }
+    if (profile !== 'full' && nativeModule.prepareProfile) return nativeModule.prepareProfile(pose, scene, profile);
     return nativeModule.prepareRealtime(pose, scene);
   }
   const ready = await prepareNativeVision();
   return { ...ready, compositionReady: false, poseTowerReady: false };
+}
+
+function validScene(values?: number[]) {
+  return values?.length === 512 && values.every(Number.isFinite) && values.some(v => Math.abs(v) > 1e-8);
 }
 
 export async function analyzeRgba(
@@ -106,7 +129,7 @@ export async function analyzeRgba(
   const vector = result.scene?.embedding;
   return {
     pose: { ok: raw?.ok === true, poses, message: raw?.message ?? '' },
-    embedding: result.scene?.ok && vector?.length === 512 ? Float32Array.from(vector) : null,
+    embedding: result.scene?.ok && vector && validScene(vector) ? Float32Array.from(vector) : null,
     poseMs: result.poseMs,
     sceneMs: result.sceneMs,
   };
@@ -143,7 +166,7 @@ export async function encodeSceneFromImage(imagePath: string): Promise<VisionSce
   }
   try {
     const result = await nativeModule.encodeScene(imagePath);
-    if (!result.ok || !result.embedding || result.embedding.length !== 512) {
+    if (!result.ok || !result.embedding || !validScene(result.embedding)) {
       return {
         ok: false,
         embedding: null,

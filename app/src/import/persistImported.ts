@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
 import type { TemplateSpec } from '../types';
-import { parseTemplateBundle, TemplateLoadError } from '../storage/parseTemplates';
+import { parseTemplateBundle } from '../storage/parseTemplates';
 import { serializeTemplateSpec } from './buildTemplate';
 
 export const IMPORTED_PACK_DIRNAME = 'frameline-imported';
@@ -59,73 +59,112 @@ export async function ensureImportedDirectories(): Promise<{
   return { packDir, thumbsDir, overlaysDir };
 }
 
-export async function loadImportedTemplates(): Promise<TemplateSpec[]> {
-  const packDir = importedDirectory();
-  const jsonFile = new File(packDir, 'templates.json');
-  if (!jsonFile.exists) {
-    return [];
-  }
-  try {
-    const parsed = parseTemplateBundle(JSON.parse(await jsonFile.text()));
-    return parsed.map((template) => ({
-      ...template,
-      source: 'user' as const,
-      thumbUri: resolvePackAssetUri(template.thumbUri, packDir),
-      ...(template.overlayUri ? { overlayUri: resolvePackAssetUri(template.overlayUri, packDir) } : {}),
-    }));
-  } catch (error) {
-    if (error instanceof TemplateLoadError) {
-      return [];
-    }
-    return [];
-  }
+let tail = Promise.resolve();
+function exclusive<T>(work: () => Promise<T>): Promise<T> {
+  const result = tail.then(work);
+  tail = result.then(() => {}, () => {});
+  return result;
 }
 
-export async function saveImportedTemplates(templates: TemplateSpec[]): Promise<void> {
+// 只在索引确实不存在时视为空库。损坏时保留所有文件供恢复。
+async function readIndex(): Promise<TemplateSpec[]> {
+  const dir = importedDirectory();
+  const file = new File(dir, 'templates.json');
+  const backup = new File(dir, 'templates.bak');
+  if (!file.exists && backup.exists) await backup.move(file);
+  if (!file.exists) return [];
+  const entries = parseTemplateBundle(JSON.parse(await file.text()));
+  const ids = new Set<string>();
+  return entries.map(template => {
+    if (!/^[\w-]+$/.test(template.id) || ids.has(template.id)) throw new Error('私人参考索引异常');
+    ids.add(template.id);
+    return {
+      ...template, source: 'user' as const,
+      thumbUri: resolvePackAssetUri(template.thumbUri, dir),
+      overlayUri: template.overlayUri && importedOverlayFile(template.id).exists
+        ? importedOverlayFile(template.id).uri : undefined,
+    };
+  });
+}
+
+export function loadImportedTemplates() {
+  return exclusive(readIndex);
+}
+
+async function saveImportedTemplates(templates: TemplateSpec[]): Promise<void> {
   const { packDir } = await ensureImportedDirectories();
   const jsonFile = new File(packDir, 'templates.json');
   const payload = templates.map((template) =>
     serializeTemplateSpec({
       ...template,
-      thumbUri: template.thumbUri.includes('/thumbs/')
-        ? importedThumbRelativePath(template.id)
-        : template.thumbUri.startsWith('thumbs/')
-          ? template.thumbUri
-          : importedThumbRelativePath(template.id),
-      ...(template.overlayUri
-        ? {
-            overlayUri: template.overlayUri.includes('/overlays/')
-              ? importedOverlayRelativePath(template.id)
-              : template.overlayUri.startsWith('overlays/')
-                ? template.overlayUri
-                : importedOverlayRelativePath(template.id),
-          }
-        : {}),
+      thumbUri: importedThumbRelativePath(template.id),
+      ...(template.overlayUri ? { overlayUri: importedOverlayRelativePath(template.id) } : {}),
     }),
   );
-  if (!jsonFile.exists) {
-    jsonFile.create({ intermediates: true, overwrite: true });
-  }
-  await jsonFile.write(JSON.stringify(payload));
+  const staged = new File(packDir, 'templates.tmp');
+  const backup = new File(packDir, 'templates.bak');
+  staged.create({ overwrite: true });
+  await staged.write(JSON.stringify(payload));
+  parseTemplateBundle(JSON.parse(await staged.text()));
+  if (jsonFile.exists) await jsonFile.move(backup, { overwrite: true });
+  await staged.move(new File(packDir, 'templates.json'));
+  try { if (backup.exists) backup.delete(); } catch { /* 下次写入时覆盖 */ }
 }
 
-export async function appendImportedTemplates(incoming: TemplateSpec[]): Promise<TemplateSpec[]> {
-  const current = await loadImportedTemplates();
-  const seen = new Set(current.map((item) => item.id));
-  const merged = [...current];
-  for (const template of incoming) {
-    if (seen.has(template.id)) {
-      continue;
+export function appendImportedTemplates(incoming: TemplateSpec[]) {
+  return exclusive(async () => {
+    const current = await readIndex();
+    await saveImportedTemplates([...current, ...incoming.filter(t => !current.some(c => c.id === t.id))]);
+    return readIndex();
+  });
+}
+
+// 副本写入和索引切换共享锁，避免与启动清理交叉。
+export function commitImported(id: string, write: () => Promise<TemplateSpec>) {
+  return exclusive(async () => {
+    const current = await readIndex();
+    if (current.some(t => t.id === id)) throw new Error('重复导入');
+    try {
+      const item = await write();
+      await saveImportedTemplates([...current, item]);
+      return item;
+    } catch (error) {
+      for (const file of [importedOverlayFile(id), importedThumbFile(id)]) {
+        try { if (file.exists) file.delete(); } catch { /* 下次启动重试 */ }
+      }
+      throw error;
     }
-    seen.add(template.id);
-    merged.push(template);
-  }
-  await saveImportedTemplates(merged);
-  return loadImportedTemplates();
+  });
 }
 
-export async function deleteImportedTemplate(id: string): Promise<boolean> {
-  const current = await loadImportedTemplates();
+export function completeEmbedding(source: TemplateSpec, vector: Float32Array) {
+  return exclusive(async () => {
+    const items = await readIndex();
+    const item = items.find(t => t.id === source.id && t.embeddingPending && t.overlayUri === source.overlayUri
+      && t.overlayWidth === source.overlayWidth && t.overlayHeight === source.overlayHeight);
+    if (!item || !importedOverlayFile(source.id).exists) return false;
+    item.bgEmbedding = vector;
+    delete item.embeddingPending;
+    await saveImportedTemplates(items);
+    return true;
+  });
+}
+
+export function clearImportedTemplates() {
+  return exclusive(async () => {
+    const current = await readIndex().catch(() => [] as TemplateSpec[]);
+    await saveImportedTemplates([]);
+    await cleanOrphans();
+    return current.map(item => item.id);
+  });
+}
+
+export function deleteImportedTemplate(id: string) {
+  return exclusive(() => removeEntry(id));
+}
+
+async function removeEntry(id: string): Promise<boolean> {
+  const current = await readIndex();
   const exists = current.some((item) => item.id === id);
   if (!exists) {
     return false;
@@ -144,12 +183,17 @@ export async function deleteImportedTemplate(id: string): Promise<boolean> {
   return true;
 }
 
-export async function cleanupOrphanImportedFiles(): Promise<void> {
+export function cleanupOrphanImportedFiles() {
+  return exclusive(cleanOrphans);
+}
+
+async function cleanOrphans(): Promise<void> {
   const packDir = importedDirectory();
   if (!packDir.exists) {
     return;
   }
-  const templates = await loadImportedTemplates();
+  if (!new File(packDir, 'templates.json').exists) return;
+  const templates = await readIndex();
   const activeIds = new Set(templates.map((item) => item.id));
   for (const dir of [thumbsDirectory(), overlaysDirectory()]) {
     if (!dir.exists) {
@@ -160,7 +204,7 @@ export async function cleanupOrphanImportedFiles(): Promise<void> {
         continue;
       }
       const stem = entry.name.replace(/\.jpg$/i, '');
-      if (!activeIds.has(stem)) {
+      if (/^import-\d+-\d+\.jpg$/i.test(entry.name) && !activeIds.has(stem)) {
         try {
           entry.delete();
         } catch {

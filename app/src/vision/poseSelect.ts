@@ -17,7 +17,14 @@ export interface PoseTrack {
   cx: number;
   cy: number;
   area: number;
+  width?: number;
+  height?: number;
+  seenAt?: number;
+  reselect?: boolean;
 }
+
+export const OCCLUSION_MS = 3000;
+export type TrackingStatus = 'auto' | 'locked' | 'missing' | 'reselect' | 'multiple';
 
 const TAP_PAD = 0.06;
 const TRACK_MAX_DIST = 0.22;
@@ -48,7 +55,7 @@ export function poseBounds(keypoints: PoseKeypoint[] | null | undefined): PoseBo
   if (!keypoints || keypoints.length < POSE_KEYPOINT_COUNT) {
     return null;
   }
-  const visible = keypoints.filter((point) => point.visibility >= 0.3);
+  const visible = keypoints.filter((point) => point.visibility >= 0.3 && Number.isFinite(point.x) && Number.isFinite(point.y));
   if (visible.length < 6) {
     return null;
   }
@@ -88,11 +95,12 @@ function containsTap(bounds: PoseBounds, x: number, y: number): boolean {
 }
 
 function iou(a: PoseBounds, b: PoseTrack): number {
-  const halfW = Math.sqrt(Math.max(b.area, 0.0004)) / 2;
+  const halfW = (b.width ?? Math.sqrt(b.area)) / 2;
+  const halfH = (b.height ?? Math.sqrt(b.area)) / 2;
   const bMinX = b.cx - halfW;
   const bMaxX = b.cx + halfW;
-  const bMinY = b.cy - halfW;
-  const bMaxY = b.cy + halfW;
+  const bMinY = b.cy - halfH;
+  const bMaxY = b.cy + halfH;
   const interW = Math.max(0, Math.min(a.maxX, bMaxX) - Math.max(a.minX, bMinX));
   const interH = Math.max(0, Math.min(a.maxY, bMaxY) - Math.max(a.minY, bMinY));
   const inter = interW * interH;
@@ -134,29 +142,19 @@ export function pickPoseAtTap(poses: PoseKeypoint[][], x: number, y: number): Po
   return best;
 }
 
-export function trackPose(poses: PoseKeypoint[][], previous: PoseTrack | null): PoseKeypoint[] | null {
-  if (!previous) {
-    return pickDefaultPose(poses);
-  }
-  let best: PoseKeypoint[] | null = null;
-  let bestScore = Number.NEGATIVE_INFINITY;
-  for (const pose of poses) {
-    const bounds = poseBounds(pose);
-    if (!bounds) {
-      continue;
-    }
-    const dist = Math.hypot(bounds.cx - previous.cx, bounds.cy - previous.cy);
-    const overlap = iou(bounds, previous);
-    if (overlap < 0.08 && dist > TRACK_MAX_DIST) {
-      continue;
-    }
-    const score = overlap * 2 + (1 - Math.min(1, dist));
-    if (score > bestScore) {
-      best = pose;
-      bestScore = score;
-    }
-  }
-  return best ?? pickDefaultPose(poses);
+/** 只跟踪几何连续且有唯一匹配的候选。不在失配后切到面积最大的人。 */
+function matchTrack(poses: PoseKeypoint[][], previous: PoseTrack) {
+  const candidates = poses.flatMap(pose => {
+    const b = poseBounds(pose);
+    if (!b) return [];
+    const distance = Math.hypot(b.cx - previous.cx, b.cy - previous.cy);
+    const ratio = Math.min(b.area, previous.area) / Math.max(b.area, previous.area);
+    const overlap = iou(b, previous);
+    if (ratio < 0.32 || distance > TRACK_MAX_DIST || (overlap < 0.05 && distance > 0.11)) return [];
+    return [{ pose, score: overlap + ratio * 0.35 - 2 * distance }];
+  }).sort((a, b) => b.score - a.score);
+  const ambiguous = !!candidates[1] && candidates[0]!.score - candidates[1].score < 0.18;
+  return { ambiguous, pose: ambiguous ? null : candidates[0]?.pose ?? null };
 }
 
 export function selectPose(input: {
@@ -164,24 +162,26 @@ export function selectPose(input: {
   tap: { x: number; y: number } | null;
   previous: PoseTrack | null;
   tapChanged: boolean;
-}): { keypoints: PoseKeypoint[] | null; track: PoseTrack | null } {
-  const { poses, tap, previous, tapChanged } = input;
-  if (poses.length === 0) {
-    return { keypoints: null, track: tapChanged ? null : previous };
+  now?: number;
+}): { keypoints: PoseKeypoint[] | null; track: PoseTrack | null; status: TrackingStatus } {
+  const { tap, previous, tapChanged, now = Date.now() } = input;
+  const poses = input.poses.filter(pose => poseBounds(pose) != null);
+  if (!tap) {
+    // 多人需明确点选，空镜不延用旧人体。
+    return { keypoints: poses.length === 1 ? poses[0]! : null, track: null,
+      status: poses.length > 1 ? 'multiple' : 'auto' };
   }
-  let chosen: PoseKeypoint[] | null = null;
-  if (tap && tapChanged) {
-    chosen = pickPoseAtTap(poses, tap.x, tap.y);
+  const seed = { cx: tap.x, cy: tap.y, area: 0, seenAt: now };
+  const last: PoseTrack = tapChanged ? seed : previous ?? seed;
+  const expired = last.reselect || now - (last.seenAt ?? now) >= OCCLUSION_MS;
+  const match = expired ? null : last.area > 0
+    ? matchTrack(poses, last)
+    : { pose: pickPoseAtTap(poses, tap.x, tap.y), ambiguous: false };
+  const chosen = match?.pose;
+  const b = poseBounds(chosen);
+  if (b && chosen) {
+    return { keypoints: chosen, track: { ...b, seenAt: now }, status: 'locked' };
   }
-  if (!chosen && previous && !tapChanged) {
-    chosen = trackPose(poses, previous);
-  }
-  if (!chosen) {
-    chosen = pickDefaultPose(poses);
-  }
-  const bounds = poseBounds(chosen);
-  return {
-    keypoints: chosen,
-    track: bounds ? { cx: bounds.cx, cy: bounds.cy, area: bounds.area } : null,
-  };
+  const reselect = !!expired || !!match?.ambiguous || (poses.length > 0 && last.area === 0);
+  return { keypoints: null, track: { ...last, reselect }, status: reselect ? 'reselect' : 'missing' };
 }

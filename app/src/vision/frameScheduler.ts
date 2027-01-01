@@ -24,8 +24,8 @@ export interface FrameScheduleInput {
 }
 
 /**
- * 统一快照帧调度器决策：每次最多只有一帧在途；
- * 按各分析器各自到期时间决定本帧消费哪些模块，避免多路并发 takeSnapshot 竞争。
+ * 每轮只请求一帧。亮度可复用同一帧，姿态和场景编码分帧。
+ * 场景推理即使慢于其调度周期，也必须给下一次姿态观测留出机会。
  */
 export function planFrameTasks(input: FrameScheduleInput): FrameSchedulePlan | null {
   if (!input.enabled || input.inFlight) {
@@ -52,10 +52,13 @@ export function planFrameTasks(input: FrameScheduleInput): FrameSchedulePlan | n
     return null;
   }
 
+  const sceneDue = runScene || runCompositionScore;
+  const poseFirst = runPose && (!sceneDue ||
+    input.lastPoseAtMs <= Math.max(input.lastSceneAtMs, input.lastScoreAtMs));
   return {
     runBrightness,
-    runPose,
-    runScene,
-    runCompositionScore,
+    runPose: poseFirst,
+    runScene: !poseFirst && runScene,
+    runCompositionScore: !poseFirst && runCompositionScore,
   };
 }

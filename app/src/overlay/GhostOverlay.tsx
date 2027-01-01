@@ -33,40 +33,49 @@ export function GhostOverlay({
   comparingOriginal: boolean;
   adjusting: boolean;
   onChangeTransform: (
-    patch: Partial<Pick<ReferenceOverlayState, 'offsetX' | 'offsetY' | 'scale'>>,
+    patch: Partial<Pick<ReferenceOverlayState, 'offsetX' | 'offsetY' | 'scale' | 'ghostOpacity'>>,
   ) => void;
   onSwitchAspect?: (ratio: AspectRatioId) => void;
 }) {
-  const offsetRef = useRef({ x: state.offsetX, y: state.offsetY });
-  offsetRef.current = { x: state.offsetX, y: state.offsetY };
+  const current = useRef(state);
+  current.current = state;
   const onChangeRef = useRef(onChangeTransform);
   onChangeRef.current = onChangeTransform;
-  const dragStartRef = useRef({ x: 0, y: 0 });
-
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          dragStartRef.current = { ...offsetRef.current };
-        },
-        onPanResponderMove: (_event: GestureResponderEvent, gesture) => {
-          onChangeRef.current({
-            offsetX: clamp(dragStartRef.current.x + gesture.dx, -220, 220),
-            offsetY: clamp(dragStartRef.current.y + gesture.dy, -260, 260),
-          });
-        },
-      }),
-    [],
-  );
+  const origin = useRef({ x: 0, y: 0, scale: 1, span: 0, tx: 0, ty: 0 });
+  const panResponder = useMemo(() => {
+    const begin = (event: GestureResponderEvent) => {
+      const [a,b] = event.nativeEvent.touches;
+      if (!a) return;
+      origin.current = {
+        x: current.current.offsetX, y: current.current.offsetY, scale: current.current.scale,
+        tx: a.pageX, ty: a.pageY,
+        span: b ? Math.max(1, Math.hypot(a.pageX-b.pageX, a.pageY-b.pageY)) : 0,
+      };
+    };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true, onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: begin, onPanResponderStart: begin, onPanResponderEnd: begin,
+      onPanResponderMove: event => {
+        const [a,b] = event.nativeEvent.touches;
+        const o = origin.current;
+        if (!a || !!b !== !!o.span) return begin(event);
+        if (b) onChangeRef.current({ scale: clamp(o.scale * Math.hypot(a.pageX-b.pageX, a.pageY-b.pageY) / o.span, .5, 2) });
+        else onChangeRef.current({ offsetX: clamp(o.x + a.pageX - o.tx, -220, 220),
+          offsetY: clamp(o.y + a.pageY - o.ty, -260, 260) });
+      },
+    });
+  }, []);
+  const ghost = state.displayMode === 'ghost';
+  const sliderX = (state.ghostOpacity - .1) * 400;
+  const slide = (event: GestureResponderEvent) =>
+    onChangeTransform({ ghostOpacity: clamp(.1 + event.nativeEvent.locationX / 400, .1, .6) });
 
   if (!visible) {
     return null;
   }
 
   const { source, isLowResFallback } = overlaySourceFor(template);
-  if (!source) {
+  if (ghost && !source) {
     return null;
   }
 
@@ -81,12 +90,12 @@ export function GhostOverlay({
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <View
-        pointerEvents={adjusting ? 'auto' : 'none'}
+        pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
           styles.layer,
           {
-            opacity,
+            opacity: ghost ? opacity : 0,
             transform: [
               { translateX: state.offsetX },
               { translateY: state.offsetY },
@@ -95,12 +104,13 @@ export function GhostOverlay({
             ],
           },
         ]}
-        {...(adjusting ? panResponder.panHandlers : {})}
+
       >
-        <Image source={source} resizeMode="contain" style={styles.image} />
+        {ghost && source && <Image source={source} resizeMode="contain" style={styles.image} />}
       </View>
 
-      {!comparingOriginal ? (
+      {adjusting && <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />}
+      {ghost && !comparingOriginal ? (
         <View pointerEvents="box-none" style={styles.noticesWrap}>
           {isLowResFallback ? (
             <View pointerEvents="none" style={styles.noticePill}>
@@ -121,7 +131,17 @@ export function GhostOverlay({
 
       {adjusting ? (
         <View pointerEvents="box-none" style={styles.adjustBar}>
-          <Text style={styles.adjustHint}>拖动图片对齐</Text>
+          <Text style={styles.adjustHint}>单指移动 · 双指缩放 {ghost ? ' · ' + Math.round(opacity * 100) + '%' : ''}</Text>
+          {ghost && <View accessibilityRole="adjustable" accessibilityLabel="叠影透明度"
+            accessibilityActions={[{name:'increment'}, {name:'decrement'}]}
+            onAccessibilityAction={e => onChangeTransform({ ghostOpacity: clamp(opacity + (e.nativeEvent.actionName === 'increment' ? .05 : -.05), .1, .6) })}
+            style={{ width: 200, height: 40, justifyContent: 'center' }}
+            onStartShouldSetResponder={() => true} onResponderGrant={slide} onResponderMove={slide}>
+            <View pointerEvents="none" style={{ backgroundColor: '#333c', height: 6, borderRadius: 4 }}>
+              <View style={{ backgroundColor: '#F2C14E', width: sliderX, height: 6, borderRadius: 4 }} />
+              <View style={{ backgroundColor: 'white', width: 18, height: 18, borderRadius: 9, top: -12, left: sliderX - 9 }} />
+            </View>
+          </View>}
           <View style={styles.adjustActions}>
             <Pressable
               onPress={() => onChangeTransform({ scale: clamp(state.scale - 0.1, 0.5, 2) })}

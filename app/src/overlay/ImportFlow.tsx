@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  ActivityIndicator, ScrollView, useWindowDimensions,
   Image,
   Linking,
   Modal,
@@ -11,26 +11,46 @@ import {
 } from 'react-native';
 
 import { personBox } from '../import/geometry';
-import { GalleryPermissionError, pickGalleryPhotos } from '../import/pickPhotos';
+import { GalleryPermissionError, pickGalleryPhotos, type PickedPhoto } from '../import/pickPhotos';
 import {
-  analyzeGalleryPhoto,
+  analyzeGalleryPhoto, discardWorkingPhoto, sessionReference,
   commitLandscapeImport,
   commitPortraitImport,
   type AnalyzedPhoto,
 } from '../import/processPhoto';
-import type { PoseKeypoint } from '../types';
+
 
 interface ImportFlowProps {
   visible: boolean;
   onClose: () => void;
   onImported: (summary: string) => void;
+  onSession?: (item: import('../types').TemplateSpec) => void;
 }
 
-export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
+export function ImportFlow({ visible, onClose, onImported, onSession }: ImportFlowProps) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('从相册选择照片，导入到本地参考库');
   const [pending, setPending] = useState<AnalyzedPhoto | null>(null);
-  const [queue, setQueue] = useState<AnalyzedPhoto[]>([]);
+  const { width, height } = useWindowDimensions();
+  const [selected, setSelected] = useState<number | null>(null);
+  const [queue, setQueue] = useState<PickedPhoto[]>([]);
+  const guard = useRef(false);
+  const token = useRef(0);
+  const failures = useRef(0);
+  const pendingRef = useRef<AnalyzedPhoto | null>(null);
+  const replacePending = (next: AnalyzedPhoto | null) => {
+    if (pendingRef.current && pendingRef.current !== next) {
+      discardWorkingPhoto(pendingRef.current);
+    }
+    pendingRef.current = next;
+    setPending(next);
+  };
+  useEffect(() => () => {
+    token.current++;
+    discardWorkingPhoto(pendingRef.current);
+    pendingRef.current = null;
+  }, []);
+  const previewWidth = pending ? Math.min(width - 32, height * .38 * pending.width / pending.height) : 0;
   const [importedCount, setImportedCount] = useState(0);
   const [landscapeCount, setLandscapeCount] = useState(0);
   const [needsSettings, setNeedsSettings] = useState(false);
@@ -47,7 +67,7 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
   const reset = () => {
     setBusy(false);
     setStatus('从相册选择照片，导入到本地参考库');
-    setPending(null);
+    replacePending(null);
     setQueue([]);
     setImportedCount(0);
     setLandscapeCount(0);
@@ -60,121 +80,120 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
       parts.push(`${portraitAdded} 张人像`);
     }
     if (landscapeAdded > 0) {
-      parts.push(`${landscapeAdded} 张风景`);
+      parts.push(`${landscapeAdded} 张叠影`);
     }
-    onImported(parts.length > 0 ? `已导入 ${parts.join('、')}` : '没有导入新照片');
+    if (failures.current) parts.push(`${failures.current} 张读取失败`);
+    failures.current = 0;
+    onImported(parts.length > 0 ? `本次导入 ${parts.join('、')}` : '没有导入新照片');
     reset();
     onClose();
   };
 
-  const continueQueue = async (
-    remaining: AnalyzedPhoto[],
-    portraitAdded: number,
-    landscapeAdded: number,
-  ) => {
-    for (let i = 0; i < remaining.length; i += 1) {
-      const photo = remaining[i]!;
-      if (photo.poses.length === 0) {
-        await commitLandscapeImport(photo);
-        landscapeAdded += 1;
-        setLandscapeCount(landscapeAdded);
-        continue;
-      }
-      if (photo.poses.length === 1 && photo.poses[0]) {
-        await commitPortraitImport(photo, photo.poses[0]);
-        portraitAdded += 1;
-        setImportedCount(portraitAdded);
-        continue;
-      }
-      setImportedCount(portraitAdded);
-      setLandscapeCount(landscapeAdded);
-      setPending(photo);
-      setQueue(remaining.slice(i + 1));
-      setBusy(false);
-      setStatus('这张是合照，请点选要提取的人');
-      return;
+  const close = () => {
+    if (guard.current) return;
+    token.current++;
+    finish(importedCount, landscapeCount);
+  };
+
+  const advance = async (remaining: PickedPhoto[], portraits: number, landscapes: number, generation: number) => {
+    replacePending(null);
+    setImportedCount(portraits);
+    setLandscapeCount(landscapes);
+    setBusy(true);
+    for (let i = 0; i < remaining.length; i++) {
+      if (generation !== token.current) return;
+      setStatus(`正在识别，剩余 ${remaining.length - i} 张…`);
+      try {
+        const photo = await analyzeGalleryPhoto(remaining[i]!, i);
+        if (generation !== token.current) {
+          discardWorkingPhoto(photo);
+          return;
+        }
+        replacePending(photo);
+        setQueue(remaining.slice(i + 1));
+        setSelected(photo.poses.length === 1 ? 0 : null);
+        setStatus(!photo.poses.length ? '没有可靠姿态，可保存为叠影' :
+          photo.poses.length > 1 ? '点选主角，再确认入库' : '确认要保存的参考');
+        setBusy(false);
+        return;
+      } catch { if (generation === token.current) failures.current++; }
     }
-    finish(portraitAdded, landscapeAdded);
+    if (generation === token.current) finish(portraits, landscapes);
   };
 
   const startImport = async () => {
+    const generation = ++token.current;
     setBusy(true);
     setNeedsSettings(false);
     setStatus('正在打开相册…');
     try {
       const photos = await pickGalleryPhotos();
+      if (generation !== token.current) return;
       if (photos.length === 0) {
         setBusy(false);
         setStatus('没有选择照片');
         return;
       }
-      setStatus(`正在识别 ${photos.length} 张照片…`);
-      const analyzed: AnalyzedPhoto[] = [];
-      for (let i = 0; i < photos.length; i += 1) {
-        setStatus(`正在识别第 ${i + 1} / ${photos.length} 张`);
-        analyzed.push(await analyzeGalleryPhoto(photos[i]!, i));
-      }
-      await continueQueue(analyzed, 0, 0);
+      await advance(photos.slice(0, 20), 0, 0, generation);
     } catch (error) {
+      if (generation !== token.current) return;
       setBusy(false);
       setNeedsSettings(error instanceof GalleryPermissionError && error.needsSettings);
       setStatus(error instanceof Error ? error.message : '导入失败，请再试一次');
     }
   };
 
-  const choosePerson = async (keypoints: PoseKeypoint[]) => {
-    if (!pending) {
-      return;
-    }
+  const useOnce = async () => {
+    if (!pending || !onSession || guard.current) return;
     setBusy(true);
-    setStatus('正在保存选中的人…');
+    guard.current = true;
     try {
-      await commitPortraitImport(pending, keypoints);
-      const nextPortrait = importedCount + 1;
-      setPending(null);
-      await continueQueue(queue, nextPortrait, landscapeCount);
-    } catch (error) {
-      setBusy(false);
-      setStatus(error instanceof Error ? error.message : '保存失败，请再试一次');
-    }
+      const item = await sessionReference(pending, selected);
+      if (importedCount || landscapeCount) onImported(`已保存 ${importedCount + landscapeCount} 张`);
+      onSession(item);
+      failures.current = 0;
+      reset();
+      onClose();
+    } catch { setStatus('暂时无法使用这张照片'); setBusy(false); }
+    finally { guard.current = false; }
   };
 
-  const skipAsLandscape = async () => {
-    if (!pending) {
-      return;
-    }
+  const save = async (portrait: boolean) => {
+    if (!pending || guard.current) return;
+    guard.current = true;
     setBusy(true);
-    setStatus('正在存成风景参考…');
+    setStatus('正在保存本地副本…');
     try {
-      await commitLandscapeImport(pending);
-      const nextLandscape = landscapeCount + 1;
-      setPending(null);
-      await continueQueue(queue, importedCount, nextLandscape);
-    } catch (error) {
+      if (portrait && selected !== null) await commitPortraitImport(pending, pending.poses[selected]!);
+      else await commitLandscapeImport(pending);
+      guard.current = false;
+      await advance(queue, importedCount + Number(portrait), landscapeCount + Number(!portrait), token.current);
+    } catch {
+      guard.current = false;
       setBusy(false);
-      setStatus(error instanceof Error ? error.message : '保存失败，请再试一次');
+      setStatus('保存失败，请检查可用空间和参考库后重试，或跳过这张');
     }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
       <View style={styles.mask}>
-        <View style={styles.card}>
+        <ScrollView style={{ maxHeight: '93%' }} contentContainerStyle={styles.card}>
           <Text style={styles.title}>导入相册照片</Text>
           <Text style={styles.body}>{status}</Text>
           <Text style={styles.hint}>照片只留在这台手机上，不会上传。</Text>
 
           {pending ? (
-            <View style={styles.previewWrap}>
+            <View style={[styles.previewWrap, { alignSelf: 'center', width: previewWidth, aspectRatio: pending.width / pending.height }]}>
               <Image source={{ uri: pending.workingUri }} style={styles.preview} />
               {boxes.map((item) => {
                 const box = item.box!;
                 return (
                   <Pressable
                     key={`person-${item.index}`}
-                    onPress={() => void choosePerson(item.pose)}
+                    disabled={busy} onPress={() => setSelected(item.index)}
                     style={[
-                      styles.personHit,
+                      styles.personHit, selected !== item.index && { borderColor: '#fff8' },
                       {
                         left: `${box.minX * 100}%`,
                         top: `${box.minY * 100}%`,
@@ -208,21 +227,35 @@ export function ImportFlow({ visible, onClose, onImported }: ImportFlowProps) {
           ) : null}
 
           {pending && !busy ? (
-            <Pressable onPress={() => void skipAsLandscape()} style={styles.secondary}>
-              <Text style={styles.secondaryText}>不选人，存成风景参考</Text>
-            </Pressable>
+            <>
+              <Text style={styles.hint}>去定位副本 · {pending.embedding ? '已提取场景特征' : '场景待补算，仍可手选'} · 后续 {queue.length} 张</Text>
+              {boxes.length > 1 && <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+                {boxes.map(({index}) => <Pressable style={styles.secondary} key={index} onPress={() => setSelected(index)}>
+                  <Text style={styles.secondaryText}>{index === selected ? '✓ ' : ''}人物 {index + 1}</Text>
+                </Pressable>)}
+              </View>}
+              {onSession && <Pressable onPress={() => void useOnce()} style={styles.secondary}>
+                <Text style={styles.secondaryText}>仅本次使用{selected === null ? '叠影' : '所选人物'}{queue.length ? '并结束导入' : ''}</Text>
+              </Pressable>}
+              {selected !== null && <Pressable onPress={() => void save(true)} style={styles.primary}>
+                <Text style={styles.primaryText}>确认保存人物 {selected + 1}</Text>
+              </Pressable>}
+              <Pressable onPress={() => void save(false)} style={styles.secondary}>
+                <Text style={styles.secondaryText}>仅保存叠影</Text>
+              </Pressable>
+              <Pressable onPress={() => void advance(queue, importedCount, landscapeCount, token.current)} style={styles.secondary}>
+                <Text style={styles.secondaryText}>跳过这张</Text>
+              </Pressable>
+            </>
           ) : null}
 
           <Pressable
-            onPress={() => {
-              reset();
-              onClose();
-            }}
+            onPress={close}
             style={styles.close}
           >
-            <Text style={styles.closeText}>关闭</Text>
+            <Text style={styles.closeText}>{busy && pending ? '正在保存' : '结束导入'}</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );

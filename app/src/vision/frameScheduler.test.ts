@@ -88,6 +88,22 @@ describe('unified frame scheduler', () => {
     );
   });
 
+  it('reserves the next pose frame after slow scene work and still lets landscape run alone', () => {
+    const input = {
+      enabled: true, inFlight: false, nowMs: 5000,
+      wantBrightness: false, wantPose: true, wantScene: true, wantCompositionScore: true,
+      lastBrightnessAtMs: 0, lastPoseAtMs: 2500, lastSceneAtMs: 2000, lastScoreAtMs: 0,
+    };
+    assert.deepEqual(planFrameTasks(input), {
+      runPose: false, runScene: true, runCompositionScore: true, runBrightness: false,
+    });
+    const afterSlowScene = { ...input, nowMs: 8200, lastSceneAtMs: 5000, lastScoreAtMs: 5000 };
+    assert.deepEqual(planFrameTasks(afterSlowScene), {
+      runPose: true, runScene: false, runCompositionScore: false, runBrightness: false,
+    });
+    assert.equal(planFrameTasks({ ...afterSlowScene, wantPose: false })?.runCompositionScore, true);
+  });
+
   it('dispatches only analyzers whose intervals have elapsed and stays quiet otherwise', () => {
     const first = planFrameTasks({
       enabled: true,
@@ -105,7 +121,7 @@ describe('unified frame scheduler', () => {
     assert.deepEqual(first, {
       runBrightness: true,
       runPose: true,
-      runScene: true,
+      runScene: false,
       runCompositionScore: false,
     });
 

@@ -1,4 +1,4 @@
-export type PortraitSceneId = 'street' | 'outdoor' | 'cafe' | 'night';
+export type PortraitSceneId = 'street' | 'outdoor' | 'cafe' | 'night' | 'other';
 
 export interface PortraitSceneGroup {
   id: PortraitSceneId;
@@ -10,6 +10,7 @@ export const PORTRAIT_SCENES: PortraitSceneGroup[] = [
   { id: 'outdoor', label: '户外大景' },
   { id: 'cafe', label: '咖啡馆' },
   { id: 'night', label: '夜景' },
+  { id: 'other', label: '其他' },
 ];
 
 export function sceneIdFromTags(tags: string[], templateId: string): PortraitSceneId {
@@ -18,7 +19,7 @@ export function sceneIdFromTags(tags: string[], templateId: string): PortraitSce
       return scene.id;
     }
   }
-  return 'street';
+  return 'other';
 }
 
 export function sceneLabel(id: PortraitSceneId): string {

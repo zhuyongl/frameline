@@ -16,6 +16,8 @@ APP = Path(__file__).resolve().parents[1]
 ANDROID = APP / "android"
 DIST = APP.parent / "dist" / "android"
 MODELS = json.loads((APP / "scripts" / "android-models.json").read_text(encoding="utf-8"))
+if os.environ.get("FRAMELINE_DIAGNOSTICS") == "1":
+    MODELS.extend(json.loads((APP / "scripts" / "android-diagnostics.json").read_text(encoding="utf-8")))
 WINDOWS = os.name == "nt"
 ARCH = "arm64-v8a"
 
@@ -61,6 +63,13 @@ def verify_archive(path, variant):
                 missing = {name for name in missing if f"Lai/onnxruntime/{name};".encode() not in data}
         if missing:
             raise ValueError(f"DEX 缺少 ONNX JNI 引用的类型，请检查 R8 保留规则 {sorted(missing)}")
+        if variant == "release":
+            folder = prefix + "assets/frameline-models/"
+            allowed = {folder + model["name"] for model in MODELS}
+            unexpected = [entry for entry in archive.namelist()
+                          if entry.startswith(folder) and not entry.endswith("/") and entry not in allowed]
+            if unexpected:
+                raise ValueError(f"Release 包含清单外的模型资源 {unexpected}")
         for model in MODELS:
             name = prefix + "assets/frameline-models/" + model["name"]
             if archive.namelist().count(name) != 1:

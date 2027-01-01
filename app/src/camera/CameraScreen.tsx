@@ -1,9 +1,14 @@
+import type { Group } from '../vision/loadPolicy';
+import { clearModelCache, hasLite, type PoseProfile } from '../vision/nativeVision';
+import { PlanPicker } from '../overlay/PlanPicker';
+import { repairEmbeddings, discardSessionReference, cleanSessionFiles } from '../import/processPhoto';
+import { OverheadLevel } from '../overlay/OverheadLevel';
 import { Paths } from 'expo-file-system';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  AppState,
+  AppState, Alert,
   BackHandler,
   Image,
   Linking,
@@ -225,6 +230,13 @@ export function CameraScreen() {
   const hideBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const capturingRef = useRef(false);
   const cameraReadyRef = useRef(false);
+  useEffect(() => { cleanSessionFiles(); }, []);
+  const [openedAt] = useState(() => performance.now());
+  const [previewMs, setPreviewMs] = useState<number | null>(null);
+  const onPreviewStarted = useCallback(() => {
+    const elapsed = Math.round(performance.now() - openedAt);
+    setPreviewMs(previous => previous ?? elapsed);
+  }, [openedAt]);
   const focusSeqRef = useRef(0);
   const pendingExposureRef = useRef<number | null>(null);
   const exposureInFlightRef = useRef(false);
@@ -255,9 +267,19 @@ export function CameraScreen() {
 
   const library = useTemplateLibrary();
   const portraitHud = usePortraitHudState();
+  const [sessionItem, setSessionItem] = useState<TemplateSpec | null>(null);
+  const [plans, setPlans] = useState<TemplateSpec[] | null>(null);
+  const portraitPool = useMemo(() => sessionItem?.mode === 'portrait'
+    ? [sessionItem, ...library.portraitTemplates] : library.portraitTemplates,
+    [sessionItem, library.portraitTemplates]);
   const [importOpen, setImportOpen] = useState(false);
   const [recentModalOpen, setRecentModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [profile, setProfile] = useState<PoseProfile>('full');
+  const [lite, setLite] = useState(false);
+  useEffect(() => { if (settingsModalOpen) void hasLite().then(setLite).catch(() => setLite(false)); }, [settingsModalOpen]);
+  const [group, setGroup] = useState<Group>('G');
+  const [retry, setRetry] = useState(0);
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
 
   const [smartRoute, setSmartRoute] = useState<SmartRouteState>(INITIAL_SMART_ROUTE_STATE);
@@ -297,8 +319,8 @@ export function CameraScreen() {
       : intent;
   const isGhostOnly = referenceOverlay?.displayMode === 'ghost';
   const modalBlocking =
-    importOpen || recentModalOpen || settingsModalOpen || portraitHud.pickerOpen || portraitHud.inspecting;
-  const guidesEnabled = guideVisibility !== 'hidden' && !modalBlocking;
+    plans !== null || importOpen || recentModalOpen || settingsModalOpen || portraitHud.pickerOpen || portraitHud.inspecting;
+  const guidesEnabled = group !== 'A' && guideVisibility !== 'hidden' && !modalBlocking;
   const overlayOpacity = overlayOpacityFor(guideVisibility);
   const overlaysVisible = guidesEnabled && !cleanPreviewHeld;
 
@@ -328,18 +350,19 @@ export function CameraScreen() {
   const { frameOutput, takeSample } = useFrameSource(cameraRef, previewAspect);
   const [disableFrameOutput, setDisableFrameOutput] = useState(false);
   const visionEngineEnabled = hasPermission && appActive && guideVisibility !== 'hidden' && !importOpen;
-  const cameraOutputs = useMemo(() => frameOutput && !disableFrameOutput
-    ? [photoOutput, frameOutput] : [photoOutput], [photoOutput, frameOutput, disableFrameOutput]);
+  const cameraOutputs = useMemo(() => group !== 'A' && group !== 'B' && frameOutput && !disableFrameOutput
+    ? [photoOutput, frameOutput] : [photoOutput], [photoOutput, frameOutput, disableFrameOutput, group]);
   const visionSamplingPaused = modalBlocking || countdown.active || isGhostOnly || disableFrameOutput;
-  const sensorActive = visionEngineEnabled && !modalBlocking && !countdown.active && !isGhostOnly;
+  const sensorActive = group !== 'A' && visionEngineEnabled && !modalBlocking && !countdown.active && !isGhostOnly;
   const horizonFeed = useHorizonFeed(sensorActive);
 
   const landscapeRuleScoreRef = useRef<number | null>(null);
   const unifiedVision = useUnifiedVision({
     horizonFeed,
-    enabled: visionEngineEnabled && !disableFrameOutput,
+    enabled: group >= 'C' && visionEngineEnabled && !disableFrameOutput,
+    group, retry, profile, capturing,
     revision: JSON.stringify([intent, aspectRatio, isLandscape, nativeZoom, referenceOverlay?.templateId,
-      manualPortraitTemplateId, flippedHorizontal, lockedSubject?.x, lockedSubject?.y]),
+      manualPortraitTemplateId, flippedHorizontal, lockedSubject?.x, lockedSubject?.y, lockedSubject?.selection]),
     paused: visionSamplingPaused,
     takeSample,
     cameraReady,
@@ -392,9 +415,10 @@ export function CameraScreen() {
     lockedSubject,
     manualTemplateId:
       referenceOverlay?.scene === 'portrait' ? referenceOverlay.templateId : manualPortraitTemplateId,
-    templates: library.portraitTemplates,
+    templates: portraitPool,
+    adjustment: referenceOverlay, previewSize,
     flippedHorizontal: effectivePortraitFlip,
-    hapticsEnabled,
+    hapticsEnabled: hapticsEnabled && !adjustingGhost,
     paused: countdown.active,
   });
 
@@ -439,8 +463,15 @@ export function CameraScreen() {
     resolvedScene === 'landscape' ? 'landscape' : 'portrait',
     lockedSubject,
   );
+  useEffect(() => {
+    if (sessionItem && referenceOverlay?.templateId !== sessionItem.id) setSessionItem(null);
+  }, [sessionItem, referenceOverlay]);
+  useEffect(() => () => {
+    if (sessionItem) discardSessionReference(sessionItem);
+  }, [sessionItem]);
+
   const referenceTemplate = referenceOverlay
-    ? (library.allTemplates.find((item) => item.id === referenceOverlay.templateId) ?? null)
+    ? sessionItem?.id === referenceOverlay.templateId ? sessionItem : (library.allTemplates.find((item) => item.id === referenceOverlay.templateId) ?? null)
     : null;
   const activePortraitThumb = portraitGuidance.template
     ? thumbSourceFor(portraitGuidance.template)
@@ -471,7 +502,7 @@ export function CameraScreen() {
     };
 
     syncSmartRoute();
-    if (intent !== 'smart' || referenceOverlay || tappedSmartScene) {
+    if (intent !== 'smart' || group < 'E' || referenceOverlay || tappedSmartScene) {
       return;
     }
     const timer = setInterval(syncSmartRoute, 250);
@@ -479,6 +510,7 @@ export function CameraScreen() {
   }, [
     horizonFeed,
     intent,
+    group,
     modalBlocking,
     referenceOverlay,
     tappedSmartScene,
@@ -507,6 +539,27 @@ export function CameraScreen() {
       hideBannerTimerRef.current = null;
     }, BANNER_MS);
   }, []);
+
+  const [repairing, setRepairing] = useState(false);
+  const repairToken = useRef(0);
+  const repair = useCallback(async () => {
+    const id = ++repairToken.current;
+    setRepairing(true);
+    try {
+      const count = await repairEmbeddings(() => id !== repairToken.current);
+      if (count) await library.reload();
+      if (id === repairToken.current) Alert.alert(count ? `已补算 ${count} 张参考` : '没有可补算的参考，或场景模型暂不可用');
+    } catch { if (id === repairToken.current) Alert.alert('补算未完成，请检查参考副本和模型'); }
+    finally { setRepairing(false); }
+  }, [library.reload]);
+
+  useEffect(() => {
+    if (!appActive || !settingsModalOpen) repairToken.current++;
+  }, [appActive, settingsModalOpen]);
+
+  useEffect(() => {
+    if (library.indexError) showBanner('私人库读取异常，已保留本地副本');
+  }, [library.indexError, showBanner]);
 
   const handleCameraError = useCallback(
     (error: Error) => {
@@ -624,7 +677,7 @@ export function CameraScreen() {
         if (intentRef.current === 'smart' && !referenceOverlayRef.current) {
           setTappedSmartScene(subjectMode);
         }
-        setLockedSubject({ x: nx, y: ny, mode: subjectMode });
+        setLockedSubject({ x: nx, y: ny, mode: subjectMode, selection: seq });
       }
       // G03：原生锁定未确认前不预先显示已锁定，避免虚假状态残留。
       setFocus({ viewX, viewY, locked: false, lockLabel: null });
@@ -1022,6 +1075,7 @@ export function CameraScreen() {
   const onSelectIntent = (nextIntent: CaptureIntent) => {
     setCountdown((current) => cancelCountdown(current));
     setIntent(nextIntent);
+    if (nextIntent === 'landscape') setManualPortraitTemplateId(null);
     void saveCaptureIntent(nextIntent);
     setTappedSmartScene(null);
     setLockedSubject(null);
@@ -1117,6 +1171,52 @@ export function CameraScreen() {
     portraitGuidance.reRecommend();
   };
 
+  const planItems = () => {
+    const seen = new Set<string>();
+    return [portraitGuidance.template, ...portraitGuidance.candidates, ...library.portraitTemplates]
+      .flatMap(item => {
+        if (!item || seen.has(item.id) || item.isHidden || item.id.startsWith('session-')) return [];
+        seen.add(item.id);
+        const original = library.portraitTemplates.find(t => t.id === item.id);
+        return original ? [original] : [];
+      });
+  };
+
+  const selectPlan = (item: TemplateSpec, offerZoom: boolean) => {
+    setPlans(null);
+    setManualPortraitTemplateId(item.id);
+    portraitGuidance.selectTemplate(item.id);
+    const zoom = item.framingSpec.recommendedZoom;
+    if (offerZoom && availableZooms.some(value => value === zoom) && Math.abs(displayZoom - zoom) > .1) {
+      Alert.alert('调整焦段', `此方案建议使用 ${zoom}×`, [
+        {text:'保持当前'}, {text:`切到 ${zoom}×`, onPress: () => void applyDisplayZoom(zoom)},
+      ]);
+    }
+  };
+  const stepPlan = (direction: number) => {
+    if (referenceOverlay) { portraitHud.openPicker(); return; }
+    const items = library.portraitTemplates;
+    const index = items.findIndex(t => t.id === portraitGuidance.template?.id);
+    const next = items[index < 0 ? 0 : index + direction];
+    if (next) selectPlan(next, false);
+    else showBanner('没有更多方案');
+  };
+  const restoreAuto = () => {
+    setPlans(null);
+    setManualPortraitTemplateId(null);
+    portraitGuidance.reRecommend();
+  };
+
+  const stepPlanRef = useRef(stepPlan);
+  stepPlanRef.current = stepPlan;
+  const planPan = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) => !referenceOverlayRef.current &&
+      Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy),
+    onPanResponderRelease: (_, g) => {
+      if (Math.abs(g.dx) > 36) stepPlanRef.current(g.dx < 0 ? 1 : -1);
+    },
+  }), []);
+
   const referenceModal = (
     <PortraitHud
       template={referenceTemplate ?? portraitGuidance.template}
@@ -1143,22 +1243,26 @@ export function CameraScreen() {
       }}
       onReRecommend={() => {
         onExitReference();
+        portraitHud.closePicker();
       }}
       onPin={(id) => {
-        void library.pinTemplate(id);
+        void library.pinTemplate(id).catch(() => showBanner('无法保存收藏偏好'));
       }}
       onHide={(id) => {
-        void library.hideTemplate(id);
+        if (referenceOverlay?.templateId === id) onExitReference();
+        else if (manualPortraitTemplateId === id) restoreAuto();
+        void library.hideTemplate(id).catch(() => showBanner('无法保存屏蔽偏好'));
       }}
       onDelete={(id) => {
         void library.deleteTemplate(id).then((removed) => {
           if (removed) {
+            if (manualPortraitTemplateId === id) restoreAuto();
             if (referenceOverlay?.templateId === id) {
               onExitReference();
             }
             showBanner('已删除个人参考图');
-          }
-        });
+          } else showBanner('该参考来自模板包，可使用屏蔽');
+        }).catch(() => showBanner('删除失败，请检查私人参考库'));
       }}
       onImport={() => {
         portraitHud.closePicker();
@@ -1226,8 +1330,11 @@ export function CameraScreen() {
     landscapeGuidance.snapshot.step?.satisfied && landscapeGuidance.shotAdvice
       ? landscapeGuidance.shotAdvice
       : (landscapeGuidance.snapshot.step?.message ?? null);
-  const portraitHint =
-    intent === 'smart' && smartRoute.ambiguousMultiPerson
+  const lostSubject = unifiedVision.tracking === 'missing' || unifiedVision.tracking === 'reselect';
+  const needsSelection = unifiedVision.tracking === 'multiple' || (intent === 'smart' && smartRoute.ambiguousMultiPerson);
+  const portraitHint = lostSubject
+    ? unifiedVision.tracking === 'missing' ? '等待主角回到画面' : '请重新点选主角'
+    : needsSelection
       ? '画面有多人，请点选要拍的主体'
       : (portraitGuidance.snapshot.step?.message ?? portraitGuidance.statusText);
   const currentLandscapeTemplateLabel =
@@ -1270,12 +1377,13 @@ export function CameraScreen() {
           zoom={nativeZoom}
           resizeMode="cover"
           onStarted={onCameraStarted}
+          onPreviewStarted={onPreviewStarted}
           onStopped={onCameraStopped}
           onError={handleCameraError}
         />
         <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />
 
-        {referenceOverlay && referenceTemplate && referenceOverlay.displayMode === 'ghost' ? (
+        {referenceOverlay && referenceTemplate && (isGhostOnly || adjustingGhost) ? (
           <GhostOverlay
             template={referenceTemplate}
             state={referenceOverlay}
@@ -1317,23 +1425,25 @@ export function CameraScreen() {
             level={sharedLevel}
             template={portraitGuidance.template}
             step2={portraitGuidance.step2}
-            suppressPose={portraitGuidance.shaking || (intent === 'smart' && smartRoute.ambiguousMultiPerson)}
-            visible={portraitGuidance.guidesVisible && overlaysVisible}
+            suppressPose={adjustingGhost || portraitGuidance.shaking || lostSubject || needsSelection}
+            visible={(adjustingGhost || portraitGuidance.guidesVisible) && overlaysVisible}
             alignedVisual={portraitGuidance.alignedVisual}
-            fading={portraitGuidance.fading}
-            showSilhouette={portraitGuidance.showSilhouette}
-            hint={portraitHint}
+            fading={!adjustingGhost && portraitGuidance.fading}
+            showSilhouette={adjustingGhost || portraitGuidance.showSilhouette}
+            hint={adjustingGhost ? null : portraitHint}
             direction={
               portraitGuidance.snapshot.step?.satisfied
                 ? null
                 : (portraitGuidance.snapshot.step?.direction ?? null)
             }
             guideOpacity={overlayOpacity}
+            adjustment={referenceOverlay}
             flippedHorizontal={effectivePortraitFlip}
-            onSkipPose={portraitGuidance.skipPose}
+            onSkipPose={adjustingGhost ? undefined : portraitGuidance.skipPose}
           />
         ) : null}
 
+        {sensorActive && overlaysVisible && !portraitActive && !adjustingGhost && <OverheadLevel feed={horizonFeed} haptics={hapticsEnabled} />}
         {overlaysVisible ? (
           <LevelMeter
             level={sharedLevel}
@@ -1343,7 +1453,7 @@ export function CameraScreen() {
         ) : null}
 
         {intent === 'smart' &&
-        resolvedScene === 'unknown' &&
+        resolvedScene === 'unknown' && group >= 'E' &&
         overlaysVisible &&
         !referenceOverlay ? (
           <View pointerEvents="none" style={styles.smartSeekingWrap}>
@@ -1406,7 +1516,11 @@ export function CameraScreen() {
                   </Pressable>
                 </View>
 
-                {referenceOverlay.displayMode === 'ghost' ? (
+                {referenceOverlay.displayMode === 'outline' ? (
+                  <Pressable style={styles.refChip} onPress={() => setAdjustingGhost(value => !value)}>
+                    <Text style={styles.refChipText}>{adjustingGhost ? '完成微调' : '微调轮廓'}</Text>
+                  </Pressable>
+                ) : (
                   <View style={styles.refControlsRow}>
                     {GHOST_OPACITY_PRESETS.map((preset) => {
                       const active = Math.abs(referenceOverlay.ghostOpacity - preset) < 0.03;
@@ -1449,7 +1563,7 @@ export function CameraScreen() {
                       </Text>
                     </Pressable>
                   </View>
-                ) : null}
+                )}
               </View>
             ) : portraitGuidance.sceneToast ? (
               <View pointerEvents="none" style={styles.sceneToastPill}>
@@ -1487,8 +1601,9 @@ export function CameraScreen() {
 
         <DiagnosticsHud
           visible={diagnosticsVisible}
-          diagnostics={unifiedVision.diagnostics}
-          visionActive={visionEngineEnabled && !visionSamplingPaused}
+          diagnostics={{ ...unifiedVision.diagnostics, group }}
+          previewMs={previewMs}
+          visionActive={group >= 'C' && visionEngineEnabled && !visionSamplingPaused}
           sampleHz={unifiedVision.sampleHz}
           failures={unifiedVision.consecutiveFailures}
         />
@@ -1594,12 +1709,13 @@ export function CameraScreen() {
       {resolvedScene === 'portrait' || referenceOverlay?.scene === 'portrait' ? (
         <>
           <Pressable
-            onPress={referenceOverlay ? portraitHud.openPicker : portraitGuidance.cycleTemplate}
+            onPress={() => stepPlan(-1)}
             style={styles.arrowBtn}
           >
             <Text style={styles.arrowBtnText}>‹</Text>
           </Pressable>
-          <Pressable onPress={portraitHud.openPicker} style={styles.planPill}>
+          <View {...planPan.panHandlers} style={styles.planPill}>
+          <Pressable hitSlop={8} onPress={() => referenceOverlay ? portraitHud.openPicker() : setPlans(planItems())}>
             <Text style={styles.planPillText} numberOfLines={1}>
               {formatPlanLabel(
                 referenceTemplate ?? portraitGuidance.template,
@@ -1607,8 +1723,9 @@ export function CameraScreen() {
               )}
             </Text>
           </Pressable>
+          </View>
           <Pressable
-            onPress={referenceOverlay ? portraitHud.openPicker : portraitGuidance.cycleTemplate}
+            onPress={() => stepPlan(1)}
             style={styles.arrowBtn}
           >
             <Text style={styles.arrowBtnText}>›</Text>
@@ -1623,7 +1740,7 @@ export function CameraScreen() {
             </Pressable>
           ) : null}
           {!referenceOverlay && portraitGuidance.recommendMode === 'manual' ? (
-            <Pressable onPress={portraitGuidance.reRecommend} style={styles.miniActionChip}>
+            <Pressable onPress={restoreAuto} style={styles.miniActionChip}>
               <Text style={styles.miniActionText}>自动</Text>
             </Pressable>
           ) : null}
@@ -1647,7 +1764,7 @@ export function CameraScreen() {
               ? '风景叠影参考中'
               : resolvedScene === 'landscape'
                 ? '纯风光构图 · 点击画面可锁定主体'
-                : '智能构图判断中'}
+                : group < 'E' ? '诊断中 · 姿态已暂停' : unifiedVision.waitingTooLong ? '可手动切换模式' : '智能构图判断中'}
           </Text>
         </View>
       )}
@@ -1771,6 +1888,9 @@ export function CameraScreen() {
 
       {referenceModal}
 
+      {plans && <PlanPicker items={plans} onClose={() => setPlans(null)} onAuto={restoreAuto}
+        onPick={item => selectPlan(item, true)} />}
+
       <RecentShotsModal
         visible={recentModalOpen}
         records={queueRecords}
@@ -1809,7 +1929,34 @@ export function CameraScreen() {
         landscapeTemplate={landscapeTemplate}
         onSelectLandscapeTemplate={onSelectLandscapeTemplate}
         diagnosticsVisible={diagnosticsVisible}
-        onToggleDiagnostics={setDiagnosticsVisible}
+        onToggleDiagnostics={enabled => { setDiagnosticsVisible(enabled); if (!enabled) { setGroup('G'); setProfile('full'); } }}
+        group={group}
+        onClear={(library.indexError || library.allTemplates.some(t => t.id.startsWith('import-'))) ? () =>
+          Alert.alert('清空私人参考？', '删除全部导入的本地副本、缩略图、场景特征和关联偏好。相册原图会保留。', [
+            {text:'取消',style:'cancel'},
+            {text:'清空',style:'destructive',onPress: () => {
+              repairToken.current++;
+              void library.clearImported().then(() => {
+                if (referenceOverlay?.templateId.startsWith('import-')) onExitReference();
+                else if (manualPortraitTemplateId?.startsWith('import-')) restoreAuto();
+                Alert.alert('已清空私人参考');
+              }).catch(() => Alert.alert('清空未完成，请检查私人库'));
+            }},
+          ]) : undefined}
+        mode={intent} aspect={aspectRatio} repairing={repairing} onRepair={repair}
+        pendingCount={library.allTemplates.filter(t => t.embeddingPending && t.overlayUri && t.id.startsWith('import-')).length}
+        onGroup={setGroup}
+        lite={lite} profile={profile} onProfile={setProfile}
+        diagnostics={unifiedVision.diagnostics}
+        onRetry={async clear => {
+          if (clear) {
+            const ok = await clearModelCache().catch(() => false);
+            Alert.alert(ok ? '已释放模型缓存' : '暂时无法清理，请稍后再试');
+          }
+          setDisableFrameOutput(false);
+          setRetry(v => v + 1);
+          if (!clear) setSettingsModalOpen(false);
+        }}
         engineEnabled={visionEngineEnabled}
         paused={visionSamplingPaused}
         ready={unifiedVision.ready}
@@ -1823,6 +1970,7 @@ export function CameraScreen() {
       />
 
       <ImportFlow
+        onSession={item => { setSessionItem(item); onEnterReference(item); }}
         visible={importOpen}
         onClose={() => setImportOpen(false)}
         onImported={(summary) => {

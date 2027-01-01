@@ -21,7 +21,8 @@ import {
   unlockTemplate,
   type TemplateLockState,
 } from '../vision/templateLock';
-import type { VisionDiagnostics } from './usePortraitVision';
+import { compatibleTemplates } from '../vision/poseRetriever';
+import { transformReference } from './referenceTransform';
 import { mirrorTemplateHorizontal } from './mirror';
 import { observeFromTap, observePerson } from './portrait';
 import {
@@ -30,7 +31,7 @@ import {
   type PortraitFsmOutput,
   type PortraitFsmState,
 } from './portraitFsm';
-import type { UnifiedVisionState } from './useUnifiedVision';
+import type { UnifiedVisionState, VisionDiagnostics } from './useUnifiedVision';
 
 const STABLE_MS = 600;
 
@@ -106,6 +107,9 @@ function samePortraitView(prev: PortraitGuidanceView, next: PortraitGuidanceView
     prev.showSilhouette === next.showSilhouette &&
     prev.shaking === next.shaking &&
     prev.template?.id === next.template?.id &&
+    prev.template?.framingSpec.cx === next.template?.framingSpec.cx &&
+    prev.template?.framingSpec.cy === next.template?.framingSpec.cy &&
+    prev.template?.framingSpec.heightRatio === next.template?.framingSpec.heightRatio &&
     prev.step1?.aligned === next.step1?.aligned &&
     prev.step1?.step.id === next.step1?.step.id &&
     prev.step2?.aligned === next.step2?.aligned &&
@@ -137,6 +141,7 @@ export function usePortraitGuidance({
   lockedSubject,
   manualTemplateId,
   templates,
+  adjustment, previewSize,
   flippedHorizontal = false,
   hapticsEnabled = true,
   paused = false,
@@ -148,6 +153,8 @@ export function usePortraitGuidance({
   lockedSubject: LockedSubjectPoint | null;
   manualTemplateId: string | null;
   templates: TemplateSpec[];
+  adjustment: import('../types').ReferenceOverlayState | null;
+  previewSize: { width: number; height: number };
   flippedHorizontal?: boolean;
   hapticsEnabled?: boolean;
   paused?: boolean;
@@ -167,8 +174,8 @@ export function usePortraitGuidance({
         : null,
     }), [templates, vision.poseTowerReady]);
   const autoTemplates = useMemo(
-    () => templates.filter((item) => !!item.bgEmbedding && !item.embeddingPending),
-    [templates],
+    () => compatibleTemplates(templates.filter((item) => !!item.bgEmbedding && !item.embeddingPending), vision.keypoints ?? undefined),
+    [templates, vision.keypoints],
   );
   const templateById = useMemo(() => {
     const map = new Map<string, TemplateSpec>();
@@ -302,9 +309,10 @@ export function usePortraitGuidance({
       return;
     }
 
+    let obsolete = false;
     const applyHits = (hits: PoseRetrievalHit[], embedding: Float32Array, announce: boolean) => {
       const top = hits[0];
-      if (!top) {
+      if (obsolete || !top) {
         return;
       }
       const previousId = lockRef.current.lockedTemplateId;
@@ -334,11 +342,14 @@ export function usePortraitGuidance({
       const keypoints = vision.keypoints;
       const person =
         observePerson(keypoints) ??
-        (lockedSubject?.mode === 'portrait'
+        (!vision.poseReady && lockedSubject?.mode === 'portrait'
           ? observeFromTap(lockedSubject.x, lockedSubject.y)
           : null);
 
       let nextLock = noteSubjectPresence(lockRef.current, Boolean(person), now);
+      if (nextLock.lockedTemplateId && !templateById.has(nextLock.lockedTemplateId)) {
+        nextLock = unlockTemplate();
+      }
       if (!nextLock.lockedTemplateId && lockRef.current.lockedTemplateId) {
         baselineEmbeddingRef.current = null;
         sceneChangeRef.current = {
@@ -357,7 +368,7 @@ export function usePortraitGuidance({
       if (
         recommendModeRef.current === 'auto' &&
         !nextLock.lockedTemplateId &&
-        stable &&
+        person && stable &&
         vision.sceneEmbedding &&
         !recommendingRef.current
       ) {
@@ -375,13 +386,14 @@ export function usePortraitGuidance({
             }
             applyHits(hits, embedding, false);
           })
+          .catch(() => {})
           .finally(() => {
             recommendingRef.current = false;
           });
       } else if (
         recommendModeRef.current === 'auto' &&
         !nextLock.lockedTemplateId &&
-        stable &&
+        person && stable &&
         vision.sceneChecked && !vision.sceneReady &&
         autoTemplates[0]
       ) {
@@ -427,6 +439,7 @@ export function usePortraitGuidance({
                 }
                 applyHits(hits, embedding, true);
               })
+              .catch(() => {})
               .finally(() => {
                 recommendingRef.current = false;
               });
@@ -442,8 +455,8 @@ export function usePortraitGuidance({
       const rawTemplate = nextLock.lockedTemplateId
         ? (templateById.get(nextLock.lockedTemplateId) ?? null)
         : null;
-      const template =
-        rawTemplate && flippedHorizontal ? mirrorTemplateHorizontal(rawTemplate) : rawTemplate;
+      const target = rawTemplate && flippedHorizontal ? mirrorTemplateHorizontal(rawTemplate) : rawTemplate;
+      const template = target ? transformReference(target, adjustment, previewSize.width, previewSize.height) : null;
       const skipPoseActive =
         rawTemplate != null && skippedTemplateIdRef.current === rawTemplate.id;
       const output = stepPortraitFsm(fsmRef.current, {
@@ -486,11 +499,11 @@ export function usePortraitGuidance({
 
     tick();
     const timer = setInterval(tick, 80);
-    return () => clearInterval(timer);
+    return () => { obsolete = true; clearInterval(timer); };
   }, [
     currentZoom,
     enabled,
-    flippedHorizontal,
+    flippedHorizontal, adjustment, previewSize,
     hapticsEnabled,
     horizonFeed,
     lockedSubject,

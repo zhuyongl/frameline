@@ -6,7 +6,7 @@
 
 [核心亮点](#highlights) · [项目架构](#architecture) · [开发进度](#progress) · [快速开始](#quick-start) · [文档与图册](#docs)
 
-> **当前版本 `0.1.0`，处于 [Phase 2 实时分析重构](docs/ROADMAP.md#stage-2)。** Android 已有首轮修复包，智能模式卡顿和退出仍待故障机复测。Android 和 iOS 均未完成真机验收。
+> **当前测试版 `1.0.0 (2)`**　[Android APK 与分组复测说明](docs/ROADMAP.md#android-build)。智能模式卡顿与退出仍待故障机验证。iOS 本轮已导出生产 JS 包，双端均未完成发布验收。
 
 <a id="highlights"></a>
 
@@ -85,8 +85,8 @@ flowchart TD
 | 阶段 | 当前状态与目标 |
 | --- | --- |
 | [Phase 0～1](docs/ROADMAP.md#stage-0) | 已接入相机、分步引导、参考导入和持久保存。APK 与未签名 IPA 已构建校验，双端真机验收尚未完成。 |
-| **[Phase 2](docs/ROADMAP.md#stage-2) · 当前重点** | Android 已调整取帧、模型复用和失败重试，平放时停用立起提示与水平判定。下一步在故障机上定位退出原因，测量预览流畅度、延迟和内存。 |
-| [Phase 3～6](docs/ROADMAP.md#stage-3) · v1.0 | 补齐主体跟踪、模板筛选与参考导入。对照评估 CACNet 和 GAIC，达标后再启用构图模型，否则继续使用几何规则。完成双端离线、长时间拍摄和保存恢复验收。 |
+| **[Phase 2](docs/ROADMAP.md#stage-2) · 当前重点** | Android 已接入按需内存帧、姿态与场景分帧、分级限载及 A～G 对照。平放时停用立起口令，后摄俯拍可用双圆点。待定位退出原因，实测预览、延迟、内存和发热。 |
+| [Phase 3～6](docs/ROADMAP.md#stage-3) · v1.0 | 可换方案、点选跟踪、按景别筛选、逐张确认导入、仅本次使用或补算场景特征。CACNet 和 GAIC 暂无通过验证的权重，继续使用几何规则。剩余工作包括双端离线、持续拍摄与保存恢复验收。 |
 | [Phase 7～12](docs/MODEL_TRAINING.md#training) · v1.5 | 训练构图与姿势推荐模型，按需蒸馏。用相同场景对比效果与端侧开销，验证通过后逐项替换，保留回退路径。 |
 
 [功能完成情况](docs/ROADMAP.md#status) · [真机验收清单](docs/ROADMAP.md#acceptance) · [Expo 配置](app/app.json) · [依赖和版本](app/package.json)
@@ -110,6 +110,8 @@ npm run build:apk
 Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同目录有 `.apk.sha256`。默认内置离线 JS、MediaPipe Pose Landmarker Full 和 MobileCLIP-S0 视觉编码器，面向 ARM64 真机。默认用调试证书签名，仅供测试。
 
 云端在 **Actions → [Build Android APK](.github/workflows/android-apk.yml) → Run workflow** 选择 Release，下载并解压 `FrameLine-android-Release-apk`。本地与云端执行相同的模型、包内容和签名检查。
+
+普通包内置 Full 与 MobileCLIP。需要在同一台 Android 手机上比较 Lite、Full、IMAGE 和 VIDEO 时，按[诊断构建说明](app/README.md#diagnostic-build)生成额外内置 Lite 的测试包。
 
 真机调试见[手机端开发说明](app/README.md)。复测时区分 [Phase 1 云端基线](docs/ROADMAP.md#baseline)和 [Phase 2 本地修复包](docs/ROADMAP.md#android-build)，结果按构建分别填写。
 

@@ -16,6 +16,23 @@ public class FramelineVisionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("FramelineVision")
 
+    AsyncFunction("resourcePressure") { () -> String in
+      switch ProcessInfo.processInfo.thermalState {
+      case .nominal: return "normal"
+      case .fair: return "warm"
+      case .serious, .critical: return "hot"
+      @unknown default: return "unknown"
+      }
+    }
+
+    AsyncFunction("clearModelCache") { () -> Bool in
+      self.releaseInternal()
+      let cached = modelsDirectory().appendingPathComponent(CLIP_COREML_FILENAME)
+      guard FileManager.default.fileExists(atPath: cached.path) else { return true }
+      do { try FileManager.default.removeItem(at: cached); return true }
+      catch { return false }
+    }
+
     AsyncFunction("prepare") { () -> [String: Any] in
       return self.prepareInternal()
     }
@@ -80,7 +97,7 @@ public class FramelineVisionModule: Module {
 
     // Apple Vision 自带人体姿态，不依赖 MediaPipe 权重，也不下载 Android 版 ONNX。
     poseReady = true
-    sceneReady = loadSceneModel(clipCoreML)
+    if !sceneReady { sceneReady = loadSceneModel(clipCoreML) }
     lastMessage = {
       if poseReady && sceneReady {
         return "姿势识别已就绪"

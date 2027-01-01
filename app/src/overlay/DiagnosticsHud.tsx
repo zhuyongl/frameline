@@ -1,15 +1,16 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import type { VisionDiagnostics } from '../engine/usePortraitVision';
+import type { VisionDiagnostics } from '../engine/useUnifiedVision';
 
 export function DiagnosticsHud({
-  visible,
+  visible, previewMs,
   diagnostics,
   visionActive,
   sampleHz,
   failures,
 }: {
   visible: boolean;
+  previewMs: number | null;
   diagnostics: VisionDiagnostics | null;
   visionActive: boolean;
   sampleHz: number;
@@ -28,16 +29,16 @@ export function DiagnosticsHud({
   return (
     <View pointerEvents="none" style={styles.wrap}>
       <Text style={styles.line}>
-        压测 {!visionActive ? '已暂停' : failures >= 3 ? '分析异常' : '运行中'}
+        {diagnostics?.group} {diagnostics?.load} {diagnostics?.pressure} · {!visionActive ? '已暂停' : failures >= 3 ? '分析异常' : '运行中'}
       </Text>
       <Text style={styles.line}>
-        采样 {visionActive ? sampleHz.toFixed(1) : '0.0'} Hz · 已处理 {diagnostics?.processedFrames ?? 0} 帧
+        预览回调 {previewMs ?? '—'} ms · 采样 {visionActive ? sampleHz.toFixed(1) : '0.0'} Hz · 已处理 {diagnostics?.processedFrames ?? 0} 帧
       </Text>
       <Text style={styles.line}>
         有效姿态 {visionActive ? (diagnostics?.validPoseHz ?? 0).toFixed(1) : '0.0'} Hz
       </Text>
       <Text style={styles.line}>
-        分析 P95 {diagnostics?.analysisP95Ms ?? 0} ms · {diagnostics?.latencySamples ?? 0} 帧
+        P50 {diagnostics?.analysisP50Ms ?? 0} / P95 {diagnostics?.analysisP95Ms ?? 0} ms · {diagnostics?.latencySamples ?? 0} 帧
       </Text>
       <Text style={styles.line}>
         姿势 {pose} ms · 场景 {scene} ms

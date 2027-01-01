@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { TemplateSpec } from '../types';
 import { loadBuiltinPortraitTemplates } from './builtinTemplates';
@@ -20,7 +20,7 @@ import {
 } from './templatePrefs';
 import {
   cleanupOrphanImportedFiles,
-  deleteImportedTemplate,
+  deleteImportedTemplate, clearImportedTemplates,
   loadImportedTemplates,
 } from '../import/persistImported';
 import { loadRuntimeUserPack } from './userPack';
@@ -30,21 +30,31 @@ export function useTemplateLibrary() {
   const [userTemplates, setUserTemplates] = useState<TemplateSpec[]>(() => loadBundledUserTemplates());
   const [ready, setReady] = useState(false);
 
+  const [indexError, setIndexError] = useState(false);
+  const generation = useRef(0);
   const reload = useCallback(async () => {
-    await cleanupOrphanImportedFiles();
-    const [storedPrefs, runtimePack, imported] = await Promise.all([
-      loadTemplatePrefs(),
-      loadRuntimeUserPack(),
-      loadImportedTemplates(),
+    const request = ++generation.current;
+    const [storedPrefs, runtimePack, importedResult] = await Promise.all([
+      loadTemplatePrefs().catch(() => null),
+      loadRuntimeUserPack().catch(() => null),
+      loadImportedTemplates()
+        .then((templates) => ({ ok: true as const, templates }))
+        .catch(() => ({ ok: false as const, templates: [] as TemplateSpec[] })),
     ]);
-    setPrefs(storedPrefs);
-    setUserTemplates(
-      mergeTemplatePacks(mergeTemplatePacks(loadBundledUserTemplates(), runtimePack.templates), imported),
-    );
+    if (request !== generation.current) return;
     setReady(true);
+    setIndexError(!importedResult.ok);
+    if (storedPrefs) setPrefs(storedPrefs);
+    setUserTemplates(
+      mergeTemplatePacks(
+        mergeTemplatePacks(loadBundledUserTemplates(), runtimePack?.templates ?? []),
+        importedResult.templates,
+      ),
+    );
   }, []);
 
   useEffect(() => {
+    void cleanupOrphanImportedFiles().catch(() => {});
     void reload();
   }, [reload]);
 
@@ -76,7 +86,12 @@ export function useTemplateLibrary() {
   );
 
   return {
-    ready,
+    ready, indexError,
+    clearImported: async () => {
+      const ids = await clearImportedTemplates();
+      await persist(ids.reduce(removeTemplateFromPrefs, prefs));
+      await reload();
+    },
     prefs,
     allTemplates,
     portraitTemplates,

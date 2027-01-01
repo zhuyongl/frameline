@@ -8,8 +8,8 @@ import { analyzeRawFrame, nextTooDark, type RawFrame } from './frameStats';
 import { analyzeRgba as inferPixels, cleanupSnapshot, detectPoseFromImage, encodeSceneFromImage } from './nativeVision';
 import { headAnchor, rawFrameFromSnapshot } from './snapshotStats';
 
-async function readAndroidPixels(image: Image, inference: boolean): Promise<RawFrame> {
-  const size = inference ? analysisSize(image.width, image.height) : { width: 96, height: 128 };
+async function readAndroidPixels(image: Image, inference: boolean, limit: number): Promise<RawFrame> {
+  const size = inference ? analysisSize(image.width, image.height, limit) : { width: 96, height: 128 };
   const resized = size.width === image.width && size.height === image.height
     ? image : await image.resizeAsync(size.width, size.height);
   try {
@@ -24,11 +24,11 @@ async function readAndroidPixels(image: Image, inference: boolean): Promise<RawF
 }
 
 /** 只消费一帧，Android 传递有尺寸上限的 RGBA，iOS 继续使用 Apple Vision 文件入口。 */
-export async function analyzeLiveFrame(image: Image, plan: FrameSchedulePlan, stale: () => boolean) {
+export async function analyzeLiveFrame(image: Image, plan: FrameSchedulePlan, stale: () => boolean, limit = 480) {
   const scene = plan.runScene || plan.runCompositionScore;
   const inference = plan.runPose || scene;
   const android = Platform.OS === 'android';
-  const frame = android ? await readAndroidPixels(image, inference) : rawFrameFromSnapshot(image);
+  const frame = android ? await readAndroidPixels(image, inference, limit) : rawFrameFromSnapshot(image);
   const empty = { pose: null, embedding: null, poseMs: 0, sceneMs: 0, frame };
   if (stale() || !inference) return empty;
   if (android && frame) {

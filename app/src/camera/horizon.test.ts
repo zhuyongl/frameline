@@ -11,6 +11,13 @@ import {
 } from './horizon';
 
 describe('computeHorizonRoll', () => {
+  it('does not oscillate near flat or accept invalid gravity', () => {
+    const near = { x: 0, y: -2.6, z: -9.4 };
+    assert.equal(computeHorizonRoll(near, false).reliable, false);
+    assert.equal(computeHorizonRoll(near, true).reliable, true);
+    assert.equal(computeHorizonRoll({ ...near, z: 0 }).reliable, false);
+    assert.equal(computeHorizonRoll({ ...near, y: -3.1 }, false).reliable, true);
+  });
   it('reports near-zero roll when held upright in portrait', () => {
     const reading = computeHorizonRoll({ x: 0, y: -9.8, z: 0 });
     assert.equal(reading.hold, 'portrait');
@@ -46,8 +53,8 @@ describe('computeHorizonRoll', () => {
 
   it('reports near-zero pitch when held upright, and positive pitch when looking up', () => {
     assert.ok(Math.abs(computePitchDeg({ x: 0, y: -9.8, z: 0 })) < 0.2);
-    assert.ok(computePitchDeg({ x: 0, y: -8.6, z: -4.6 }) > 20);
-    assert.ok(computePitchDeg({ x: 0, y: -8.6, z: 4.6 }) < -20);
+    assert.ok(computePitchDeg({ x: 0, y: -8.6, z: 4.6 }) > 20);
+    assert.ok(computePitchDeg({ x: 0, y: -8.6, z: -4.6 }) < -20);
     assert.ok(computeHorizonRoll({ x: 0, y: -9.8, z: 0 }).pitchDeg === 0);
   });
 

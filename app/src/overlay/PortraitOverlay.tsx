@@ -2,6 +2,7 @@ import { Canvas, Circle, Group, Skia } from '@shopify/react-native-skia';
 import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { referenceScale } from '../engine/referenceTransform';
 import type { LevelState } from '../engine/level';
 import type { PortraitStep2Result } from '../engine/portrait';
 import type { GuidanceDirection, TemplateSpec } from '../types';
@@ -29,7 +30,7 @@ function TargetRing({ x, y }: { x: number; y: number }) {
 export function PortraitOverlay({
   width, height, level, template, step2, visible, alignedVisual, fading,
   showSilhouette, suppressPose, hint, direction, guideOpacity = 1,
-  flippedHorizontal = false, onSkipPose,
+  adjustment, flippedHorizontal = false, onSkipPose,
 }: {
   width: number;
   height: number;
@@ -44,6 +45,7 @@ export function PortraitOverlay({
   hint: string | null;
   direction: GuidanceDirection | null;
   guideOpacity?: number;
+  adjustment: import('../types').ReferenceOverlayState | null;
   flippedHorizontal?: boolean;
   onSkipPose?: () => void;
 }) {
@@ -55,12 +57,18 @@ export function PortraitOverlay({
     if (!path) return null;
     // 先投影到取景坐标，再用固定 dp 描边，避免横竖线与不同画幅的虚线疏密失衡。
     const matrix = Skia.Matrix();
+    if (adjustment) {
+      const { scale, offsetX, offsetY } = adjustment;
+      const {sx, sy} = referenceScale(template?.overlayWidth, template?.overlayHeight, width, height, scale);
+      matrix.translate(offsetX + width * (1 - sx) / 2, offsetY + height * (1 - sy) / 2);
+      matrix.scale(sx, sy);
+    }
     if (flippedHorizontal) matrix.translate(width, 0);
     matrix.scale(flippedHorizontal ? -width : width, height);
     const builder = Skia.PathBuilder.MakeFromPath(path);
     builder.transform(matrix);
     return builder.build();
-  }, [svg, width, height, flippedHorizontal]);
+  }, [svg, width, height, flippedHorizontal, adjustment, template?.overlayWidth, template?.overlayHeight]);
 
   if (!visible || width <= 1 || height <= 1) return null;
   const corners = !showSilhouette && template

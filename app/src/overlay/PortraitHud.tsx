@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { thumbSourceFor } from '../storage/builtinTemplates';
+import { thumbSourceFor, overlaySourceFor } from '../storage/builtinTemplates';
 import { PORTRAIT_SCENES, sceneIdFromTags } from '../storage/scenes';
 import {
   DEFAULT_TEMPLATE_FILTER,
@@ -75,17 +75,18 @@ export function PortraitHud({
   showFloatingThumb?: boolean;
 }) {
   const thumb = template ? thumbSourceFor(template) : null;
+  const [favorites, setFavorites] = useState(false);
   const [filter, setFilter] = useState<TemplateFilter>(DEFAULT_TEMPLATE_FILTER);
   const visible = useMemo(
     () =>
       filterTemplates(
-        templates.filter(
+        templates.filter(item => !favorites || item.isPinned).filter(
           (item) =>
             (item.mode === 'portrait' && item.poseSpec) || item.mode === 'landscape',
         ),
         filter,
       ),
-    [filter, templates],
+    [filter, templates, favorites],
   );
   const grouped = useMemo(() => {
     const portraits = visible.filter((item) => item.mode === 'portrait');
@@ -98,7 +99,7 @@ export function PortraitHud({
     const other = portraits.filter((item) => !known.has(sceneIdFromTags(item.tags, item.id)));
     const withOther = other.length > 0 ? [...groups, { id: 'other', label: '其他', items: other }] : groups;
     return landscapes.length > 0
-      ? [...withOther, { id: 'landscape', label: '风景参考', items: landscapes }]
+      ? [...withOther, { id: 'landscape', label: '风景与叠影', items: landscapes }]
       : withOther;
   }, [visible]);
 
@@ -145,8 +146,8 @@ export function PortraitHud({
 
       <Modal visible={inspecting} transparent animationType="fade" onRequestClose={onCloseInspect}>
         <Pressable style={styles.inspectMask} onPress={onCloseInspect}>
-          {thumb ? <Image source={thumb} style={styles.inspectImage} /> : null}
-          <Text style={styles.inspectHint}>给对方看这个姿势，点空白处返回</Text>
+          {thumb && template ? <Image source={overlaySourceFor(template).source ?? thumb} style={styles.inspectImage} /> : null}
+          <Text style={styles.inspectHint}>{template?.mode === 'landscape' ? '对齐主要轮廓，轻点返回' : template?.framing === 'full' || template?.framing === 'env' ? '先对齐双脚和肩线，再调整手臂' : '留意肩线和手臂方向，轻点返回'}</Text>
         </Pressable>
       </Modal>
 
@@ -169,6 +170,9 @@ export function PortraitHud({
               </View>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+              <Pressable onPress={() => setFavorites(value => !value)} style={[styles.filterChip, favorites && styles.filterChipSelected]}>
+                <Text style={[styles.filterChipText, favorites && styles.filterChipTextSelected]}>仅收藏</Text>
+              </Pressable>
               {(
                 [
                   { id: 'all', label: '全部来源' },
@@ -288,15 +292,21 @@ export function PortraitHud({
                         return (
                           <View key={item.id} style={styles.pickWrap}>
                             <Pressable
+                              disabled={item.isHidden}
                               onPress={() => {
-                                if (item.mode === 'landscape') {
-                                  onSelectLandscape?.(item.id);
-                                } else {
-                                  onSelect(item.id);
-                                }
-                                onClosePicker();
+                                const label = item.mode === 'landscape' ? '仅原图叠影' : item.poseSpec ? '构图和姿势' : '构图';
+                                const size = FRAMING_FILTERS.find(o => o.id === item.framing)?.label;
+                                Alert.alert(label, item.mode === 'landscape' ? '用半透明参考对齐取景，不改变相册原图。'
+                                  : `${size} · 建议 ${item.framingSpec.recommendedZoom}×，请保持人物关键部位可见。`, [
+                                  { text: '返回', style: 'cancel' },
+                                  { text: '照着拍', onPress: () => {
+                                    if (item.mode === 'landscape') onSelectLandscape?.(item.id);
+                                    else onSelect(item.id);
+                                    onClosePicker();
+                                  }},
+                                ]);
                               }}
-                              style={[styles.pickItem, selected && styles.pickItemSelected]}
+                              style={[styles.pickItem, selected && styles.pickItemSelected, item.isHidden && { opacity: 0.35 }]}
                             >
                               {source ? (
                                 <Image source={source} style={styles.pickThumb} />
@@ -304,6 +314,9 @@ export function PortraitHud({
                                 <View style={[styles.pickThumb, styles.thumbEmpty]} />
                               )}
                             </Pressable>
+                            {item.id.startsWith('import-') && !item.overlayUri && onImport &&
+                              <Pressable onPress={onImport}><Text style={styles.pickActionText}>重新选图入库</Text></Pressable>}
+                            {item.embeddingPending && <Text style={styles.pickActionText}>待补算 · 可手选</Text>}
                             <View style={styles.pickActions}>
                               <Pressable onPress={() => onPin(item.id)}>
                                 <Text style={styles.pickActionText}>
@@ -315,7 +328,7 @@ export function PortraitHud({
                                   {item.isHidden ? '取消屏蔽' : '屏蔽'}
                                 </Text>
                               </Pressable>
-                              {item.source === 'user' && onDelete ? (
+                              {item.source === 'user' && item.id.startsWith('import-') && onDelete ? (
                                 <Pressable
                                   onPress={() => {
                                     Alert.alert(

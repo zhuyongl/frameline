@@ -1,5 +1,6 @@
 import templatesJson from '../../assets/templates/templates.json';
 import type { TemplateSpec } from '../types';
+import { refineFraming } from '../vision/poseRetriever';
 import { parseTemplateBundle } from './parseTemplates';
 import { sceneIdFromTags, type PortraitSceneId } from './scenes';
 import { TEMPLATE_THUMBS } from './thumbs';
@@ -15,8 +16,8 @@ export function loadBuiltinPortraitTemplates(): TemplateSpec[] {
   const parsed = parseTemplateBundle(templatesJson).filter(
     (item) => item.mode === 'portrait' && item.source === 'builtin' && item.poseSpec,
   );
-  cached = parsed;
-  return parsed;
+  cached = parsed.map(refineFraming);
+  return cached;
 }
 
 export function builtinTemplateById(id: string): TemplateSpec | null {
@@ -29,6 +30,7 @@ export function groupedBuiltinTemplates(): Record<PortraitSceneId, TemplateSpec[
     outdoor: [],
     cafe: [],
     night: [],
+    other: [],
   };
   for (const template of loadBuiltinPortraitTemplates()) {
     groups[sceneIdFromTags(template.tags, template.id)].push(template);

@@ -4,7 +4,7 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 
 ## 模块与调试入口
 
-**v1.0** 以预训练模型、系统能力和规则覆盖核心拍摄流程。**v1.5** 在同一交互下分项替换构图和推荐模型，训练入口见[模型手册](../docs/MODEL_TRAINING.md#upgrade)。[双端基线包](../docs/ROADMAP.md#baseline)和 [Android 首轮修复包](../docs/ROADMAP.md#android-build)分开验收。
+**v1.0** 以预训练模型、系统能力和规则覆盖核心拍摄流程。**v1.5** 在同一交互下分项替换构图和推荐模型，训练入口见[模型手册](../docs/MODEL_TRAINING.md#upgrade)。[双端基线包](../docs/ROADMAP.md#baseline)和 [Android 1.0.0 测试包](../docs/ROADMAP.md#android-build)分开验收。
 
 | 目录 | 职责与已接入能力 | 验证重点 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 | [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | 双端按需帧输出，Android 限尺寸 RGBA、MediaPipe Full、MobileCLIP，iOS Apple Vision | Phase 2 验证 Android 内存帧，同机对比 Lite / Full。Phase 4 再按平台验证 CACNet 与 GAIC |
 | [engine](src/engine/) | 双端统一采样调度、智能分流、镜像、人像两步引导与风景规则 | 实测 3～5 Hz、发热和切换稳定性 |
 | [overlay](src/overlay/) | 三层底栏、参考叠影、轮廓常驻、双层描边与最近拍摄 | 验证单手操作、强光下的可见性与保存提示 |
-| [storage](src/storage/) 与 [import](src/import/) | 模板包、相册导入与[去定位副本](../docs/ARCHITECTURE.md#reference-copy) | Phase 1 验证缺场景模型手动入库，Phase 3 补齐模板景别和向量补算 |
+| [storage](src/storage/) 与 [import](src/import/) | 模板包、相册导入与[去定位副本](../docs/ARCHITECTURE.md#reference-copy) | 验收仅本次使用、纯叠影、逐张确认、删除与补算 |
 | [types](src/types/) | 三模式意图、参考状态、模板和 A/B 适配器类型 | Phase 4 扩展构图评估，Phase 5 统一校验与回退 |
 
 ### 核心操作
@@ -38,7 +38,7 @@ npx expo run:android --device
 
 仅改 TypeScript / JavaScript 时，在 `app/` 下运行 `npx expo start --dev-client` 即可热更新；修改 `frameline-vision`、Skia、传感器或相册相关原生依赖需重新编译 Dev Client。
 
-**可选 A/B 对照模型**：可将 `composition_head.onnx` 或配套的 `pose_tower.onnx`、`scene_proj.onnx` 放进 Android 的 `files/frameline-trained/` 或 `Android/data/com.frameline.app/files/frameline-trained/`（或打包至 `app/assets/models/`）。所有来源都缺失时自动回退规则评分与 MobileCLIP 检索。详见[训练说明](../tools/training/README.md)。
+**仅 Debug 可选的 A/B 对照模型**：可将 `composition_head.onnx` 或配套的 `pose_tower.onnx`、`scene_proj.onnx` 放进 Android 的 `files/frameline-trained/` 或 `Android/data/com.frameline.app/files/frameline-trained/`（或打包至 `app/assets/models/`）。所有来源都缺失时自动回退规则评分与 MobileCLIP 检索。详见[训练说明](../tools/training/README.md)。
 
 类型检查与单元测试：
 
@@ -79,7 +79,7 @@ npm run build:apk
 ### 模型、打包和校验
 
 1. [下载脚本](scripts/fetch-models.mjs)按[模型清单](scripts/android-models.json)检查 `assets/models/`。姿态使用 `pose_landmarker_full.task`，场景检索使用 `mobileclip_s0_vision.onnx`。缓存缺失或校验不符时从 Google 和 Hugging Face 下载。网络受限时可手动放入同一版本文件，重跑命令。任一模型校验失败都会停止打包。
-2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只在源目录存在时随包分发。默认两个基础模型不包含 Phase 4 候选构图模型。
+2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只复制到 Debug 专用资源目录。Release 对 APK 和 AAB 内的模型目录做清单校验，额外权重会使打包失败。默认两个基础模型不包含 Phase 4 候选构图模型。
 3. 生成后检查压缩包、清单、DEX、ARM64 推理库、Release JS 和包内两个模型的 SHA-256。为防止 R8 误删原生推理依赖，检查 DEX 是否保留 ONNX 的 `TensorInfo`、`OnnxTensor`、`NodeInfo` 类型描述符。APK 额外检查签名、应用标识 `com.frameline.app` 和调试标记。通过后才替换对应交付文件。构建失败时目录中可能仍有上一次的包，请核对命令结果。
 
 ### GitHub Actions
@@ -101,9 +101,24 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'APK 校�
 
 <a id="phase2-smoke"></a>
 
+<a id="diagnostic-build"></a>
+
+### Android 诊断构建
+
+在 `app/` 下运行 PowerShell。普通构建保留两份基础权重。诊断包增加 [Lite v1](scripts/android-diagnostics.json)，仍使用 Release 优化、测试签名和 arm64-v8a，仅供测试。启动默认 G 组、Full、IMAGE，诊断配置只对本次启动有效。
+
+```powershell
+$env:FRAMELINE_DIAGNOSTICS = '1'
+try { npm.cmd run build:apk } finally { Remove-Item Env:FRAMELINE_DIAGNOSTICS }
+```
+
+在「更多 → 性能压测浮层」选 A～G。先用 A 确认拍摄与保存，再依次试 C、E、G。E 组可分别切换 full、lite、full-video、lite-video。关闭浮层恢复默认。出现退出或明显过热时停止长测。预览回调耗时从相机页挂载算起，可能包含权限弹窗时间。它与分析 P95、预览 FPS 分开记录。
+
+「更多」可以重试分析、清理模型缓存、补算待处理的私人参考。清空私人参考需另行确认。难例默认关闭，只在主动点选问题时保存不含图片和定位的本地记录，最多 50 条，可逐条删除或手动分享。
+
 ### Android 智能模式首轮复测
 
-1. 使用 [Android 首轮修复包](../docs/ROADMAP.md#android-build)，记下 APK 摘要、机型和系统。冷启动智能模式，确认能直接取景、移动、拍照并在相册看到照片。先观察原来的问题是否还会出现。
+1. 使用 [Android 1.0.0 测试包](../docs/ROADMAP.md#android-build)，记下 APK 摘要、机型和系统。冷启动智能模式，确认能直接取景、移动、拍照并在相册看到照片。先观察原来的问题是否还会出现。
 2. 静置平放对桌面，再切风景。两种模式都不应反复提示立起，也不应把平放判成水平锁定。竖起对远景后缓慢倾斜，检查水平仪能否恢复。
 3. 让单人进入再离开，检查人物位置、引导和空镜切换。在同一场景切到“隐藏”对照流畅度，再恢复辅助。若稳定，可打开设置中的“性能压测浮层”，记录采样、有效姿态和分析 P95。切到后台再返回，确认能重新取景和保存。
 
@@ -111,7 +126,7 @@ Android 若在智能取景时卡顿或退出，请先转到[Phase 2.1 采集与�
 
 ### Phase 1 取景辅助回归
 
-复查旧包用[Phase 1 基线记录](../docs/ROADMAP.md#baseline)核对构建号和摘要。[Phase 2 首轮修复记录](../docs/ROADMAP.md#android-build)仅对应指定的本地 Android APK。后续 APK 和 IPA 分别核对各自的原包摘要，iOS 自签后另记安装结果。使用 Release APK 或自签后的 IPA 断网启动，将辅助等级设为「显示」。下表是取景专项速查，完整验收还包括权限、保存恢复、参考与性能。
+复查旧包用[Phase 1 基线记录](../docs/ROADMAP.md#baseline)核对构建号和摘要。[Phase 2 复测记录](../docs/ROADMAP.md#android-build)仅对应指定的本地 Android APK。后续 APK 和 IPA 分别核对各自的原包摘要，iOS 自签后另记安装结果。使用 Release APK 或自签后的 IPA 断网启动，将辅助等级设为「显示」。下表是取景专项速查，完整验收还包括权限、保存恢复、参考与性能。
 
 | 操作 | 预期 |
 | --- | --- |

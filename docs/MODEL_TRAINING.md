@@ -4,13 +4,15 @@
 >
 > **v1.5** 进入[Phase 7～12](#upgrade)，训练构图与姿势推荐模型，沿用成熟的人体关键点能力。先做无教师对照，再决定是否蒸馏。旧 [Colab A/B 实操](#colab)可用于验证数据、训练和导出流程，不能直接交付空间构图建议。
 >
-> Phase 0 在 `5d14bfb` 基础上更新了分组和评估入口。仓库现有 [A/B 训练、导出脚本与笔记本](../tools/training/README.md)；尚无 CACNet/GAIC 适配器、`tools/training/route_d/` 或手机端 `IFramingEvaluator` 实现。阶段范围以[开发与验收计划](ROADMAP.md#roadmap)与[技术设计](ARCHITECTURE.md#analyzer)为准。
+> Phase 0 在 `5d14bfb` 基础上更新了分组和评估入口。仓库现有 [A/B 训练、导出脚本与笔记本](../tools/training/README.md)；尚无 CACNet/GAIC 适配器、`tools/training/route_d/` 或通过验收的空间构图权重。[离线裁决代码](../app/src/vision/framingEvaluation.ts)提供接口和几何校验，未向预览注入自动裁剪建议。阶段范围以[开发与验收计划](ROADMAP.md#roadmap)与[技术设计](ARCHITECTURE.md#analyzer)为准。
 
 [预训练选型图](#selection) · [Colab 实操](#colab) · [ONNX 验证图](#export-flow) · [自训练迭代图](#training) · [路线 D 架构图](#route-d) · [数据划分图](#dataset-split) · [标注](#labels) · [学生模型](#student) · [蒸馏对照图](#kd-groups) · [上线与回退](#evaluation)
 
 ## 上篇 · v1.0 预训练选型与共用导出工具
 
 **当前状态**　Android 已有 MediaPipe Full 和 MobileCLIP-S0，iOS 使用 Apple Vision，场景资源可选。选型前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图模型只在有收益的平台和场景启用，缺模型时使用几何规则和手选参考。
+
+Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VIDEO。详见[构建与测试](../app/README.md#diagnostic-build)。Release 忽略旧自训练头，A/B 对照仅在 Debug 启用。
 
 <a id="platform"></a>
 
@@ -566,6 +568,8 @@ JSONL 单行示例（缺失字段用 `null` 与 `valid=false`，绝不用 `0` �
 ```
 
 #### 7.1 独立检查脚本
+
+仓库可执行入口为 [audit_labels.py](../tools/training/common/audit_labels.py)。在根目录运行 `python tools/training/common/audit_labels.py <数据集根目录>`。导入云端、交给教师或分发前分别追加 `--cloud`、`--teacher`、`--publish` 核对相应授权。教师包只允许 audit 与 pool。脚本在下方示例基础上还检查 schema、GPS 标签和 images 目录未登记文件。应用的本地难例记录没有照片和训练授权，不可直接作为训练集。
 
 普通 Python 环境安装 Pillow 后可运行。完整清单中的 `group_id`、原图散列和工作图内容都不能跨集合。授权字段仅执行已登记的决定，不能代替核实许可。近重复、不同压缩版本和原图散列真实性仍须在本地归组时核实。
 

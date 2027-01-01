@@ -12,7 +12,7 @@
 
 ## 手机怎么加载
 
-以下是 Android A/B 实验加载路径。原生模块准备时按顺序查找文件，单纯切换拍摄模式不保证重新加载。iOS 尚未实现该训练头加载路径。
+以下是 Android A/B 实验加载路径（仅在 Debug / Dev Client 构建中启用，Release 构建会忽略外部自训练模型）。原生模块准备时按顺序查找文件，单纯切换拍摄模式不保证重新加载。iOS 尚未实现该训练头加载路径。
 
 1. 应用私有目录 `files/frameline-trained/`
 2. 外部应用目录 `Android/data/com.frameline.app/files/frameline-trained/`

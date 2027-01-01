@@ -40,8 +40,14 @@ export function useSharedLevel({
       return;
     }
 
+    let hold = horizonFeed.get().hold;
     const sync = () => {
       const h = horizonFeed.get();
+      if (h.hold !== hold) {
+        hold = h.hold;
+        levelRef.current = LEVEL_OFF;
+        setLevel(LEVEL_OFF);
+      }
       const next = stepLevel(
         levelRef.current,
         Date.now(),
