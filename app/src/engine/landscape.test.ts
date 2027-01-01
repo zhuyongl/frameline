@@ -2,9 +2,28 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { evaluateLandscape, intersectionTargets } from './landscape';
+import { INITIAL_LANDSCAPE_FSM, stepLandscapeFsm } from './landscapeFsm';
 import { routeLandscapeScene } from '../vision/subjectRoute';
 
 describe('landscape routing and evaluation', () => {
+  it('stays quiet while flat, then resumes leveling from fresh readings', () => {
+    const base = {
+      enabled: true, now: 0, rollDeg: 0, horizonReliable: false,
+      shaking: false, scene: 'wide' as const, template: 'thirds' as const, subject: null,
+    };
+    let state = INITIAL_LANDSCAPE_FSM;
+    for (const now of [0, 500, 2000]) {
+      const output = stepLandscapeFsm(state, { ...base, now });
+      state = output.state;
+      assert.equal(output.snapshot.step, null);
+      assert.equal(output.snapshot.compositionScore, null);
+      assert.equal(output.alignedVisual || output.haptic, false);
+    }
+    const tilted = stepLandscapeFsm(state, { ...base, now: 2100, horizonReliable: true, rollDeg: 8 });
+    assert.equal(tilted.snapshot.step?.id, 'horizon-ccw');
+    assert.equal(evaluateLandscape({ ...base, horizonReliable: true, rollDeg: NaN }).aligned, false);
+  });
+
   it('treats an unlocked landscape frame as wide scenery', () => {
     assert.equal(routeLandscapeScene('landscape', null), 'wide');
     assert.equal(

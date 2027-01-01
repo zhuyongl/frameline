@@ -9,6 +9,7 @@ import {
 } from './frameStats';
 
 interface SnapshotLike {
+  dispose?: () => void;
   resize?: (width: number, height: number) => SnapshotLike;
   toRawPixelData?: () => {
     buffer: ArrayBuffer;
@@ -37,8 +38,9 @@ function asPixelFormat(value: string): PixelFormatName {
 }
 
 export function rawFrameFromSnapshot(snapshot: SnapshotLike): RawFrame | null {
+  let source = snapshot;
   try {
-    const source =
+    source =
       snapshot.resize && typeof snapshot.resize === 'function'
         ? snapshot.resize(96, 128)
         : snapshot;
@@ -54,6 +56,8 @@ export function rawFrameFromSnapshot(snapshot: SnapshotLike): RawFrame | null {
     };
   } catch {
     return null;
+  } finally {
+    if (source !== snapshot) source.dispose?.();
   }
 }
 

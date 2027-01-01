@@ -279,4 +279,25 @@ describe('portrait two-step state machine', () => {
     });
     assert.equal(backToStep1.state.phase, 'step1');
   });
+
+  it('gives horizon rotation prompts in idle while still matching a template', () => {
+    const tiltedIdle = stepPortraitFsm(INITIAL_PORTRAIT_FSM, {
+      ...alignedInput,
+      template: null,
+      rollDeg: 6,
+      now: 0,
+    });
+    assert.equal(tiltedIdle.snapshot.state, 'IDLE');
+    assert.equal(tiltedIdle.snapshot.step?.id, 'horizon');
+    assert.equal(tiltedIdle.snapshot.step?.direction, 'rotate_ccw');
+
+    const levelIdle = stepPortraitFsm(tiltedIdle.state, {
+      ...alignedInput,
+      template: null,
+      rollDeg: 0.4,
+      now: 100,
+    });
+    assert.equal(levelIdle.snapshot.step?.id, 'seek');
+    assert.equal(levelIdle.snapshot.step?.message, '正在匹配参考姿势');
+  });
 });

@@ -86,6 +86,35 @@ export class EmaFilter {
   }
 }
 
+/** 自适应滚转滤波：大幅转动时快速跟随（0.48），接近水平时平滑消抖（0.28）。 */
+export class AdaptiveRollFilter {
+  private value: number | null = null;
+
+  constructor(
+    private readonly fastAlpha: number = 0.48,
+    private readonly smoothAlpha: number = 0.28,
+    private readonly fastThresholdDeg: number = 3.0,
+  ) {}
+
+  next(sample: number): number {
+    if (!Number.isFinite(sample)) {
+      return this.value ?? 0;
+    }
+    if (this.value == null) {
+      this.value = sample;
+      return sample;
+    }
+    const alpha =
+      Math.abs(sample - this.value) >= this.fastThresholdDeg ? this.fastAlpha : this.smoothAlpha;
+    this.value = alpha * sample + (1 - alpha) * this.value;
+    return this.value;
+  }
+
+  reset(): void {
+    this.value = null;
+  }
+}
+
 export function isHorizonLevel(rollDeg: number, toleranceDeg: number): boolean {
   return Math.abs(rollDeg) <= toleranceDeg;
 }

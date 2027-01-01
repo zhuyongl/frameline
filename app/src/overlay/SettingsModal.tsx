@@ -1,7 +1,8 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { GuideVisibility } from '../camera/previewGesture';
 import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
+import { describeVisionStatus } from '../vision/visionStatus';
 
 const GUIDE_OPTIONS: Array<{ id: GuideVisibility; label: string }> = [
   { id: 'full', label: '完整' },
@@ -19,8 +20,15 @@ export function SettingsModal({
   onSelectLandscapeTemplate,
   diagnosticsVisible,
   onToggleDiagnostics,
+  engineEnabled,
+  paused,
+  ready,
+  poseChecked,
+  sceneChecked,
   poseReady,
   sceneReady,
+  degraded,
+  consecutiveFailures,
   onClose,
 }: {
   visible: boolean;
@@ -32,10 +40,29 @@ export function SettingsModal({
   onSelectLandscapeTemplate: (template: LandscapeTemplateId) => void;
   diagnosticsVisible: boolean;
   onToggleDiagnostics: (visible: boolean) => void;
+  engineEnabled: boolean;
+  paused: boolean;
+  ready: boolean;
+  poseChecked: boolean;
+  sceneChecked: boolean;
   poseReady: boolean;
   sceneReady: boolean;
+  degraded: boolean;
+  consecutiveFailures: number;
   onClose: () => void;
 }) {
+  const visionStatus = describeVisionStatus({
+    platform: Platform.OS,
+    engineEnabled,
+    paused,
+    ready,
+    poseChecked,
+    sceneChecked,
+    poseReady,
+    sceneReady,
+    degraded,
+    consecutiveFailures,
+  });
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.mask}>
@@ -121,10 +148,10 @@ export function SettingsModal({
             <View style={styles.statusBox}>
               <Text style={styles.statusTitle}>端侧模型状态</Text>
               <Text style={styles.statusLine}>
-                姿态识别 (MediaPipe): {poseReady ? '已就绪' : '待启动 / 使用手动点选兜底'}
+                姿态识别 ({visionStatus.poseEngineName}): {visionStatus.poseStatusText}
               </Text>
               <Text style={styles.statusLine}>
-                场景匹配 (MobileCLIP): {sceneReady ? '已就绪' : '待启动 / 使用内置顺序推荐'}
+                场景匹配 ({visionStatus.sceneEngineName}): {visionStatus.sceneStatusText}
               </Text>
               <Text style={styles.privacyNote}>
                 全离线本地运行：拍摄原图、参考模板与姿态识别均不经过网络传输。

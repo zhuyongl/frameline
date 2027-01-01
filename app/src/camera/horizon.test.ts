@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { computeHorizonRoll, computePitchDeg, horizonLineAngleDeg, isHorizonLevel } from './horizon';
+import {
+  AdaptiveRollFilter,
+  EmaFilter,
+  computeHorizonRoll,
+  computePitchDeg,
+  horizonLineAngleDeg,
+  isHorizonLevel,
+} from './horizon';
 
 describe('computeHorizonRoll', () => {
   it('reports near-zero roll when held upright in portrait', () => {
@@ -42,5 +49,21 @@ describe('computeHorizonRoll', () => {
     assert.ok(computePitchDeg({ x: 0, y: -8.6, z: -4.6 }) > 20);
     assert.ok(computePitchDeg({ x: 0, y: -8.6, z: 4.6 }) < -20);
     assert.ok(computeHorizonRoll({ x: 0, y: -9.8, z: 0 }).pitchDeg === 0);
+  });
+
+  it('converges faster on large steps with AdaptiveRollFilter than EmaFilter(0.18)', () => {
+    const legacy = new EmaFilter(0.18);
+    const adaptive = new AdaptiveRollFilter();
+    legacy.next(10);
+    adaptive.next(10);
+    let legacyVal = 10;
+    let adaptiveVal = 10;
+    for (let i = 0; i < 4; i += 1) {
+      legacyVal = legacy.next(0);
+      adaptiveVal = adaptive.next(0);
+    }
+    assert.ok(Math.abs(adaptiveVal) < Math.abs(legacyVal) * 0.5);
+    adaptive.reset();
+    assert.equal(adaptive.next(4), 4);
   });
 });

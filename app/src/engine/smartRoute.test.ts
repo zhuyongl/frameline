@@ -11,6 +11,7 @@ import {
   SMART_SWITCH_TO_LANDSCAPE_MS,
   SMART_SWITCH_TO_PORTRAIT_MS,
   stepSmartRoute,
+  stableSmartRoute,
 } from './smartRoute';
 
 const base = {
@@ -139,4 +140,11 @@ describe('smart mode routing state machine', () => {
     });
     assert.equal(landscapeState.scene, 'landscape');
   });
+});
+
+it('does not renew equivalent smart route objects when polling one sample', () => {
+  const input = { ...base, now: 100 };
+  const pending = stableSmartRoute(INITIAL_SMART_ROUTE_STATE, input);
+  assert.equal(stableSmartRoute(pending, input), pending);
+  assert.equal(stableSmartRoute(pending, { ...input, now: 1000 }).scene, 'landscape');
 });

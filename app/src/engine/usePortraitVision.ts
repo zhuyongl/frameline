@@ -27,6 +27,9 @@ export interface VisionDiagnostics {
   poseLatencyMs: number;
   sceneLatencyMs: number;
   frameLatencyMs: number;
+  validPoseHz?: number;
+  analysisP95Ms?: number;
+  latencySamples?: number;
   sampleIntervalMs: number;
   droppedFrames: number;
   skippedFrames: number;

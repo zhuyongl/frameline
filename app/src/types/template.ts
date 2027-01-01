@@ -63,7 +63,7 @@ export interface PoseSpec {
 
 /**
  * 本地模板库中的一条记录。
- * 字段对齐 docs/TECH_DESIGN.md 第四节 SQLite Schema。
+ * 离线模板与手机导入记录的字段差异见 docs/ARCHITECTURE.md#storage。
  */
 export interface TemplateSpec {
   id: string;

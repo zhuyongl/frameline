@@ -34,10 +34,16 @@ export function DiagnosticsHud({
         采样 {visionActive ? sampleHz.toFixed(1) : '0.0'} Hz · 已处理 {diagnostics?.processedFrames ?? 0} 帧
       </Text>
       <Text style={styles.line}>
+        有效姿态 {visionActive ? (diagnostics?.validPoseHz ?? 0).toFixed(1) : '0.0'} Hz
+      </Text>
+      <Text style={styles.line}>
+        分析 P95 {diagnostics?.analysisP95Ms ?? 0} ms · {diagnostics?.latencySamples ?? 0} 帧
+      </Text>
+      <Text style={styles.line}>
         姿势 {pose} ms · 场景 {scene} ms
       </Text>
       <Text style={styles.line}>
-        间隔 {interval} ms · 丢帧 {dropped} · 跳过 {skipped}
+        间隔 {interval} ms · 忙碌 {dropped} · 跳过 {skipped}
       </Text>
     </View>
   );

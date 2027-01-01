@@ -2,10 +2,9 @@ import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 
 import type { LockedSubjectPoint } from '../camera/types';
-import type { HorizonState } from '../camera/useHorizon';
+import type { HorizonFeed } from '../camera/useHorizon';
 import { routeLandscapeScene, subjectSignalFromLock } from '../vision/subjectRoute';
 import { landscapeShotAdvice } from './landscapeAdvice';
-import { LEVEL_OFF, stepLevel, type LevelState } from './level';
 import type { LandscapeTemplateId } from './landscape';
 import {
   INITIAL_LANDSCAPE_FSM,
@@ -14,9 +13,7 @@ import {
   type LandscapeFsmState,
 } from './landscapeFsm';
 
-export interface LandscapeGuidanceView extends LandscapeFsmOutput {
-  level: LevelState;
-}
+export type LandscapeGuidanceView = LandscapeFsmOutput;
 
 const HIDDEN_VIEW: LandscapeGuidanceView = {
   state: INITIAL_LANDSCAPE_FSM,
@@ -31,12 +28,29 @@ const HIDDEN_VIEW: LandscapeGuidanceView = {
   guidesVisible: false,
   fading: false,
   alignedVisual: false,
-  level: LEVEL_OFF,
 };
+
+function sameLandscapeView(prev: LandscapeGuidanceView, next: LandscapeGuidanceView): boolean {
+  return (
+    prev.state.phase === next.state.phase &&
+    prev.guidesVisible === next.guidesVisible &&
+    prev.fading === next.fading &&
+    prev.alignedVisual === next.alignedVisual &&
+    prev.evalResult?.aligned === next.evalResult?.aligned &&
+    prev.evalResult?.scene === next.evalResult?.scene &&
+    prev.evalResult?.template === next.evalResult?.template &&
+    prev.evalResult?.step.id === next.evalResult?.step.id &&
+    prev.evalResult?.step.message === next.evalResult?.step.message &&
+    prev.evalResult?.step.direction === next.evalResult?.step.direction &&
+    prev.snapshot.step?.id === next.snapshot.step?.id &&
+    prev.snapshot.step?.message === next.snapshot.step?.message &&
+    prev.snapshot.compositionScore === next.snapshot.compositionScore
+  );
+}
 
 export function useLandscapeGuidance({
   active,
-  horizon,
+  horizonFeed,
   lockedSubject,
   template,
   currentZoom,
@@ -46,7 +60,7 @@ export function useLandscapeGuidance({
   paused = false,
 }: {
   active: boolean;
-  horizon: HorizonState;
+  horizonFeed: HorizonFeed;
   lockedSubject: LockedSubjectPoint | null;
   template: LandscapeTemplateId;
   currentZoom: number;
@@ -56,13 +70,11 @@ export function useLandscapeGuidance({
   paused?: boolean;
 }): LandscapeGuidanceView & { shotAdvice: string | null } {
   const fsmRef = useRef<LandscapeFsmState>(INITIAL_LANDSCAPE_FSM);
-  const levelRef = useRef(LEVEL_OFF);
   const [view, setView] = useState<LandscapeGuidanceView>(HIDDEN_VIEW);
 
   useEffect(() => {
     if (!active) {
       fsmRef.current = INITIAL_LANDSCAPE_FSM;
-      levelRef.current = LEVEL_OFF;
       setView(HIDDEN_VIEW);
       return;
     }
@@ -72,6 +84,7 @@ export function useLandscapeGuidance({
         return;
       }
       const now = Date.now();
+      const horizon = horizonFeed.get();
       const output = stepLandscapeFsm(fsmRef.current, {
         enabled: true,
         now,
@@ -84,14 +97,10 @@ export function useLandscapeGuidance({
         tooDark,
       });
       fsmRef.current = output.state;
-      const level = stepLevel(levelRef.current, now, horizon.rollDeg,
-        horizon.reliable && !horizon.shaking && !tooDark && output.guidesVisible,
-        output.evalResult?.step.id.startsWith('horizon-') ?? false);
-      levelRef.current = level;
-      if ((output.haptic || (level.haptic && !output.evalResult?.aligned)) && hapticsEnabled && !paused) {
+      if (output.haptic && hapticsEnabled && !paused) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }
-      setView({ ...output, level });
+      setView((current) => (sameLandscapeView(current, output) ? current : output));
     };
 
     tick();
@@ -100,9 +109,7 @@ export function useLandscapeGuidance({
   }, [
     active,
     hapticsEnabled,
-    horizon.reliable,
-    horizon.rollDeg,
-    horizon.shaking,
+    horizonFeed,
     lockedSubject,
     paused,
     template,

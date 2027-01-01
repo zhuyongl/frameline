@@ -6,6 +6,13 @@ export interface NativePrepareResult {
   message: string;
 }
 
+export interface NativeRealtimeResult {
+  pose: NativePoseResult | null;
+  scene: NativeSceneResult | null;
+  poseMs: number;
+  sceneMs: number;
+}
+
 export interface NativePoseResult {
   ok: boolean;
   keypoints: Array<{ x: number; y: number; z: number; visibility: number }>;
@@ -33,6 +40,9 @@ export interface NativeScoreResult {
 
 declare class FramelineVisionModule extends NativeModule<{}> {
   prepare(): Promise<NativePrepareResult>;
+  // 仅 Android 原生模块提供直接内存输入。
+  prepareRealtime?(pose: boolean, scene: boolean): Promise<NativePrepareResult & NativeTrainedModelsResult>;
+  analyzeRgba?(pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean): Promise<NativeRealtimeResult>;
   detectPose(imagePath: string): Promise<NativePoseResult>;
   encodeScene(imagePath: string): Promise<NativeSceneResult>;
   trainedModels(): Promise<NativeTrainedModelsResult>;

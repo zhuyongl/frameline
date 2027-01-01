@@ -56,6 +56,24 @@ describe('IPoseRetriever ranking and lock', () => {
     assert.equal(state.lockedTemplateId, 'street-01');
   });
 
+  it('reuses the same lock until subject visibility actually changes', () => {
+    assert.strictEqual(noteSubjectPresence(INITIAL_TEMPLATE_LOCK, false, 0), INITIAL_TEMPLATE_LOCK);
+    const lock = lockTemplate(INITIAL_TEMPLATE_LOCK, 'street-01', ['street-01'], 'auto');
+    assert.strictEqual(noteSubjectPresence(lock, true, 0), lock);
+    const missing = noteSubjectPresence(lock, false, 80);
+    assert.equal(missing.missingSince, 80);
+    assert.strictEqual(noteSubjectPresence(missing, false, 160), missing);
+    const restored = noteSubjectPresence(missing, true, 240);
+    assert.equal(restored.missingSince, null);
+    assert.strictEqual(noteSubjectPresence(restored, true, 320), restored);
+  });
+
+  it('keeps a manually chosen reference while the subject is out of frame', () => {
+    const manual = lockTemplate(INITIAL_TEMPLATE_LOCK, 'street-01', ['street-01'], 'manual');
+    const missing = noteSubjectPresence(manual, false, 0);
+    assert.strictEqual(noteSubjectPresence(missing, false, SCENE_LEAVE_MS + 80), manual);
+  });
+
   it('keeps the lock through a brief miss and reopens after leaving the scene', () => {
     let state = lockTemplate(INITIAL_TEMPLATE_LOCK, 'outdoor-02', ['outdoor-02'], 'auto');
     state = noteSubjectPresence(state, false, 0);

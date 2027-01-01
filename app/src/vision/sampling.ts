@@ -1,4 +1,4 @@
-import type { CaptureMode } from '../types';
+import type { CaptureMode, ResolvedScene } from '../types';
 
 /** 人像抽帧基准间隔，约 3.5 FPS。 */
 export const BASE_SAMPLE_MS = 280;
@@ -94,4 +94,46 @@ export function adaptSamplingInterval(state: SamplingState, latencyMs: number): 
     recoverStreak,
     processedFrames: state.processedFrames + 1,
   };
+}
+
+/** 慢帧也要留出空闲时间。失败与正常空镜单独计数，避免出错后高频重试。 */
+export function nextSampleDelay(interval: number, elapsed: number, failures: number): number {
+  if (failures >= 3) return 5000 * 2 ** Math.min(2, failures - 3);
+  return Math.max(80, interval - elapsed, failures * 500);
+}
+
+export interface RealtimeCapabilities {
+  checked: boolean;
+  poseChecked: boolean;
+  sceneChecked: boolean;
+  compositionReady: boolean;
+}
+
+/** 智能寻找主体时只需要姿态。没有评分头的风景模式不应加载场景模型。 */
+export function neededModels(
+  caps: RealtimeCapabilities, pose: boolean, recommend: boolean, score: boolean,
+) {
+  const needPose = pose && !caps.poseChecked;
+  const needScene = !caps.sceneChecked && (recommend || (score && caps.compositionReady));
+  return {
+    prepare: !caps.checked || needPose || needScene,
+    pose: needPose,
+    scene: needScene,
+  };
+}
+
+
+/** 平放空镜仅保留低频探测。没有传感器数据时不推断为平放。 */
+export function poseInterval(
+  base: number, scene: ResolvedScene, tracking: boolean,
+  motion: { reliable: boolean; pitchDeg: number; shaking: boolean },
+): number {
+  const flat = !motion.reliable && Math.abs(motion.pitchDeg) >= 76 && !motion.shaking;
+  if (flat && !tracking && scene !== 'portrait') return Math.max(base, 900);
+  return scene === 'unknown' ? Math.max(base, 400) : base;
+}
+
+export function latencyP95(samples: readonly number[]): number {
+  if (!samples.length) return 0;
+  return [...samples].sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1]!;
 }

@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Image } from 'react-native-nitro-image';
 
+import type { HorizonFeed } from '../camera/useHorizon';
 import type { LockedSubjectPoint } from '../camera/types';
 import type { PoseKeypoint, ResolvedScene } from '../types';
 import { resolveCompositionScorer } from '../vision/compositionScorer';
 import { planFrameTasks } from '../vision/frameScheduler';
 import {
-  cleanupSnapshot,
-  detectPoseFromImage,
-  encodeSceneFromImage,
-  loadTrainedModelStatus,
-  prepareNativeVision,
+  prepareRealtime,
   releaseNativeVision,
   scoreCompositionNative,
 } from '../vision/nativeVision';
@@ -20,15 +17,24 @@ import {
   adaptSamplingInterval,
   noteDroppedFrame,
   noteSkippedFrame,
+  neededModels,
+  nextSampleDelay,
+  latencyP95,
+  poseInterval,
   resetSamplingState,
   type SamplingState,
 } from '../vision/sampling';
-import { statsFromSnapshot } from '../vision/snapshotStats';
+import { analyzeLiveFrame, liveStats } from '../vision/liveAnalysis';
+import { freshPose, POSE_FRESH_MS } from './smartRoute';
 import type { VisionDiagnostics } from './usePortraitVision';
 
 export interface UnifiedVisionState {
   ready: boolean;
+  poseChecked: boolean;
   poseReady: boolean;
+  poseTowerReady: boolean;
+  sceneChecked: boolean;
+  waitingTooLong: boolean;
   /** 正常空镜也有时间戳，检测失败则清空。 */
   validPoseAt: number | null;
   sceneReady: boolean;
@@ -58,7 +64,11 @@ const IDLE_DIAGNOSTICS: VisionDiagnostics = {
 
 const IDLE_UNIFIED: UnifiedVisionState = {
   ready: false,
+  poseChecked: false,
   poseReady: false,
+  poseTowerReady: false,
+  sceneChecked: false,
+  waitingTooLong: false,
   validPoseAt: null,
   sceneReady: false,
   statusText: null,
@@ -92,13 +102,20 @@ function diagnosticsFrom(
   };
 }
 
-/**
- * 统一快照帧调度 Hook（Phase 1.3）：
- * Android 预览快照和 iOS 帧副本共用调度与分析，一次只请求一张。
- */
+function emptyCapabilities() {
+  return {
+    checked: false, poseChecked: false, sceneChecked: false,
+    poseReady: false, sceneReady: false, compositionReady: false,
+  };
+}
+
+/** 相机开始预览后才按需准备分析模块。不可中断的原生调用结束前不放开在途锁。 */
 export function useUnifiedVision({
   enabled,
+  revision,
+  paused = false,
   takeSample,
+  horizonFeed,
   cameraReady,
   resolvedScene,
   wantPose,
@@ -109,6 +126,9 @@ export function useUnifiedVision({
   fallbackScore,
 }: {
   enabled: boolean;
+  revision: string;
+  paused?: boolean;
+  horizonFeed: HorizonFeed;
   takeSample: () => Promise<Image>;
   cameraReady: boolean;
   resolvedScene: ResolvedScene;
@@ -121,8 +141,9 @@ export function useUnifiedVision({
 }): UnifiedVisionState {
   const [state, setState] = useState<UnifiedVisionState>(IDLE_UNIFIED);
   const inFlightRef = useRef(false);
-  const generationRef = useRef(0);
+  const capabilities = useRef(emptyCapabilities());
   const enabledRef = useRef(enabled);
+  const pausedRef = useRef(paused);
   const samplingRef = useRef<SamplingState>(resetSamplingState());
   const tooDarkRef = useRef(false);
   const embeddingRef = useRef<Float32Array | null>(null);
@@ -141,17 +162,44 @@ export function useUnifiedVision({
   const fallbackScoreRef = useRef(fallbackScore);
 
   enabledRef.current = enabled;
+  pausedRef.current = paused;
   wantPoseRef.current = wantPose;
-  wantSceneRef.current = state.sceneReady && wantSceneEmbedding;
+  wantSceneRef.current = wantSceneEmbedding;
   sceneIntervalRef.current = sceneIntervalMs;
-  wantScoreRef.current = state.sceneReady && wantCompositionScore;
+  wantScoreRef.current = wantCompositionScore;
   sceneRef.current = resolvedScene;
   tapRef.current = lockedSubject ?? null;
   fallbackScoreRef.current = fallbackScore;
 
   useEffect(() => {
-    generationRef.current += 1;
-    const generation = generationRef.current;
+    capabilities.current = emptyCapabilities();
+    setState(IDLE_UNIFIED);
+    if (enabled) return () => { void releaseNativeVision(); };
+  }, [enabled]);
+
+  // 即便下一次原生调用卡住，也不让旧关键点留在画面上。
+  useEffect(() => {
+    const stamp = state.validPoseAt;
+    if (stamp == null) return;
+    const timer = setTimeout(() => {
+      setState(current => current.validPoseAt === stamp
+        ? { ...current, validPoseAt: null, poses: [], keypoints: null, headIntrusion: false }
+        : current);
+    }, Math.max(0, stamp + POSE_FRESH_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [state.validPoseAt]);
+
+  // 新会话没有有效新帧时退出等待文案。超时不解锁仍在执行的原生调用。
+  const waiting = enabled && cameraReady && !paused && wantPose && state.validPoseAt == null;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      setState(current => current.validPoseAt == null ? { ...current, waitingTooLong: true } : current);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [waiting, revision]);
+
+  useEffect(() => {
     samplingRef.current = resetSamplingState();
     tooDarkRef.current = false;
     embeddingRef.current = null;
@@ -161,52 +209,28 @@ export function useUnifiedVision({
     lastScoreAtRef.current = 0;
     tapKeyRef.current = null;
     trackRef.current = null;
-
-    if (!enabled) {
-      inFlightRef.current = false;
-      setState(IDLE_UNIFIED);
-      void releaseNativeVision();
-      return;
-    }
-
-    let cancelled = false;
-    setState((current) => ({
-      ...current,
-      statusText: '正在准备识别…',
-      diagnostics: IDLE_DIAGNOSTICS,
+    setState(current => ({
+      ...current, validPoseAt: null, poses: [], keypoints: null, sampleHz: 0, waitingTooLong: false,
+      sceneEmbedding: null, lastSceneAt: 0, lastSampleAt: 0, trainedCompositionScore: null,
+      tooDark: false, headIntrusion: false, diagnostics: IDLE_DIAGNOSTICS,
+      // 打开设置时暂停采样，仍需展示暂停前的降级原因。
+      consecutiveFailures: enabled && paused ? current.consecutiveFailures : 0,
     }));
-    void prepareNativeVision().then((result) => {
-      if (cancelled || generation !== generationRef.current) {
-        return;
-      }
-      setState((current) => ({
-        ...current,
-        ready: true,
-        poseReady: result.poseReady,
-        sceneReady: result.sceneReady,
-        statusText: result.poseReady && result.sceneReady ? null : result.message,
-      }));
-    });
-
-    return () => {
-      cancelled = true;
-      generationRef.current += 1;
-      inFlightRef.current = false;
-      void releaseNativeVision();
-    };
-  }, [enabled]);
-
-  useEffect(() => {
-    if (!enabled || !cameraReady) {
-      setState((current) => ({ ...current, validPoseAt: null, poses: [], keypoints: null }));
-      return;
-    }
+    if (!enabled || !cameraReady || paused) return;
     let cancelled = false;
+    let failures = 0;
+    let sceneFailures = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let windowStart = performance.now();
     let windowCount = 0;
     let sampleHz = 0;
-    const generation = generationRef.current;
+    let validCount = 0;
+    let validPoseHz = 0;
+    const latencies: number[] = [];
+    const activeInterval = () => wantPoseRef.current && capabilities.current.poseReady
+      ? poseInterval(samplingRef.current.intervalMs, sceneRef.current, !!trackRef.current, horizonFeed.get())
+      : 900;
+    const stale = () => cancelled || !enabledRef.current || pausedRef.current;
 
     const scheduleNext = (delayMs: number) => {
       if (cancelled) {
@@ -221,210 +245,173 @@ export function useUnifiedVision({
     };
 
     const runTick = async () => {
-      if (cancelled || generation !== generationRef.current || !enabledRef.current) {
-        return;
-      }
+      if (stale()) return;
       if (inFlightRef.current) {
         samplingRef.current = noteDroppedFrame(samplingRef.current);
         scheduleNext(samplingRef.current.intervalMs);
         return;
       }
 
-      const now = Date.now();
-      const plan = planFrameTasks({
-        enabled: enabledRef.current,
-        inFlight: inFlightRef.current,
-        nowMs: now,
-        wantBrightness: true,
-        wantPose: wantPoseRef.current,
-        wantScene: wantSceneRef.current,
-        wantCompositionScore: wantScoreRef.current,
-        lastBrightnessAtMs: lastBrightnessAtRef.current,
-        lastPoseAtMs: lastPoseAtRef.current,
-        lastSceneAtMs: lastSceneAtRef.current,
-        lastScoreAtMs: lastScoreAtRef.current,
-        brightnessIntervalMs: sceneRef.current === 'landscape' ? 900 : samplingRef.current.intervalMs,
-        poseIntervalMs: samplingRef.current.intervalMs,
-        sceneIntervalMs: sceneIntervalRef.current,
-        scoreIntervalMs: 1600,
-      });
-
-      if (!plan) {
-        scheduleNext(samplingRef.current.intervalMs);
-        return;
-      }
-
-      inFlightRef.current = true;
-      const startedAt = Date.now();
-      let snapshotPath: string | null = null;
+      const caps = capabilities.current;
+      const start = performance.now();
       let snapshot: Image | null = null;
-
+      let stage = 'prepare';
+      inFlightRef.current = true;
       try {
+        // 先拿到第一轮姿态观测，再为自动推荐加载场景模型。
+        const recommend = wantSceneRef.current && (lastPoseAtRef.current > 0 || !caps.poseReady && caps.poseChecked);
+        const need = neededModels(caps, wantPoseRef.current, recommend, wantScoreRef.current);
+        if (need.prepare) {
+          const prepared = await prepareRealtime(need.pose, need.scene);
+          if (stale()) return;
+          caps.checked = true;
+          caps.poseChecked ||= need.pose;
+          caps.sceneChecked ||= need.scene || prepared.sceneReady;
+          caps.poseReady = prepared.poseReady;
+          caps.sceneReady = prepared.sceneReady;
+          caps.compositionReady = prepared.compositionReady;
+          const { poseChecked, sceneChecked } = caps;
+          setState(current => ({
+            ...current, ready: true, poseChecked, sceneChecked,
+            poseReady: prepared.poseReady, sceneReady: prepared.sceneReady,
+            poseTowerReady: prepared.poseTowerReady,
+            statusText: prepared.poseReady ? null : prepared.message,
+          }));
+        }
+
+        const now = Date.now();
+        const plan = planFrameTasks({
+          enabled: true, inFlight: false, nowMs: now,
+          wantBrightness: true,
+          wantPose: wantPoseRef.current && caps.poseReady,
+          wantScene: wantSceneRef.current && caps.sceneReady && sceneFailures < 3,
+          wantCompositionScore: wantScoreRef.current && caps.sceneReady && caps.compositionReady && sceneFailures < 3,
+          lastBrightnessAtMs: lastBrightnessAtRef.current,
+          lastPoseAtMs: lastPoseAtRef.current,
+          lastSceneAtMs: lastSceneAtRef.current,
+          lastScoreAtMs: lastScoreAtRef.current,
+          brightnessIntervalMs: 900,
+          // 姿态已由单次定时器限频，避免时钟取整导致整轮跳过。
+          poseIntervalMs: 0,
+          sceneIntervalMs: Math.max(2000, sceneIntervalRef.current),
+          scoreIntervalMs: 2000,
+        });
+        if (!plan) return;
+
+        stage = 'frame';
+        const startedAt = Date.now();
+        const sampleStart = performance.now();
         snapshot = await takeSample();
-        if (cancelled || generation !== generationRef.current || !enabledRef.current) return;
-        const earlyStats = statsFromSnapshot(snapshot, null, tooDarkRef.current);
-        if (earlyStats) {
-          tooDarkRef.current = earlyStats.tooDark;
-        }
-        lastBrightnessAtRef.current = now;
-
-        const needFile = plan.runPose || plan.runScene || plan.runCompositionScore;
-        if (needFile) {
-          snapshotPath = await snapshot.saveToTemporaryFileAsync('jpg', 62);
-        }
-        if (cancelled || generation !== generationRef.current || !enabledRef.current) {
-          samplingRef.current = noteSkippedFrame(samplingRef.current);
-          return;
-        }
-
-        let poseLatencyMs = 0;
+        if (stale()) return;
+        stage = 'analysis';
+        const result = await analyzeLiveFrame(snapshot, plan, stale);
+        if (stale()) return;
+        lastBrightnessAtRef.current = startedAt;
+        const pose = result.pose;
+        const poseOk = freshPose(pose?.ok === true, startedAt, Date.now());
+        const poses = poseOk && pose ? pose.poses : [];
         let selectedKeypoints: PoseKeypoint[] | null = null;
-        let poses: PoseKeypoint[][] = [];
-        let poseMessage = '';
-        let poseOk = false;
-
-        if (plan.runPose && snapshotPath) {
-          const poseStarted = Date.now();
-          const pose = await detectPoseFromImage(snapshotPath);
-          if (cancelled || generation !== generationRef.current) return;
-          poseLatencyMs = Date.now() - poseStarted;
-          lastPoseAtRef.current = now;
-          poseOk = pose.ok;
-          poses = pose.ok ? pose.poses : [];
-          poseMessage = pose.message;
-
+        if (plan.runPose) {
+          lastPoseAtRef.current = startedAt;
           const tap = tapRef.current?.mode === 'portrait' ? tapRef.current : null;
           const tapKey = tap ? `${tap.x.toFixed(3)},${tap.y.toFixed(3)}` : null;
-          const tapChanged = tapKey !== tapKeyRef.current;
-          tapKeyRef.current = tapKey;
           const selected = selectPose({
-            poses,
-            tap: tap ? { x: tap.x, y: tap.y } : null,
-            previous: trackRef.current,
-            tapChanged,
+            poses, tap, previous: trackRef.current, tapChanged: tapKey !== tapKeyRef.current,
           });
+          tapKeyRef.current = tapKey;
           trackRef.current = selected.track;
           selectedKeypoints = selected.keypoints;
         }
 
-        const frameStats =
-          statsFromSnapshot(snapshot, selectedKeypoints, tooDarkRef.current) ?? earlyStats;
-        if (frameStats) {
-          tooDarkRef.current = frameStats.tooDark;
-        }
-
-        let sceneLatencyMs = 0;
-        let embedding = embeddingRef.current;
-        let lastSceneAt = lastSceneAtRef.current;
+        const stats = liveStats(result.frame, selectedKeypoints, tooDarkRef.current);
+        if (stats) tooDarkRef.current = stats.tooDark;
         let trainedScore: number | null = null;
-
-        if ((plan.runScene || plan.runCompositionScore) && snapshotPath) {
-          const sceneStarted = Date.now();
-          const scene = await encodeSceneFromImage(snapshotPath);
-          sceneLatencyMs = Date.now() - sceneStarted;
-          if (cancelled || generation !== generationRef.current) return;
-          lastSceneAtRef.current = now;
-          if (plan.runCompositionScore) lastScoreAtRef.current = now;
-          if (scene.embedding) {
-            embedding = scene.embedding;
-            embeddingRef.current = scene.embedding;
-            lastSceneAt = now;
-
-            if (plan.runCompositionScore) {
-              const trainedStatus = await loadTrainedModelStatus();
-              if (trainedStatus.compositionReady) {
-                const scorer = resolveCompositionScorer({
-                  trainedReady: true,
-                  native: { scoreComposition: scoreCompositionNative },
-                  fallbackScore: () => fallbackScoreRef.current?.() ?? null,
-                });
-                const scored = await scorer.score({
-                  frame: scene.embedding,
-                  width: 1,
-                  height: 1,
-                  sceneEmbedding: scene.embedding,
-                });
-                trainedScore = scored.score;
-              }
-            }
+        if (plan.runScene || plan.runCompositionScore) {
+          sceneFailures = result.embedding ? 0 : sceneFailures + 1;
+          lastSceneAtRef.current = startedAt;
+          if (plan.runCompositionScore) lastScoreAtRef.current = startedAt;
+          if (result.embedding && plan.runScene) embeddingRef.current = result.embedding;
+          if (result.embedding && plan.runCompositionScore && wantScoreRef.current) {
+            const scorer = resolveCompositionScorer({
+              trainedReady: true,
+              native: { scoreComposition: scoreCompositionNative },
+              fallbackScore: () => fallbackScoreRef.current?.() ?? null,
+            });
+            const scored = await scorer.score({
+              frame: result.embedding, width: 1, height: 1, sceneEmbedding: result.embedding,
+            });
+            if (stale()) return;
+            trainedScore = scored.score;
           }
         }
-
-        if (cancelled || generation !== generationRef.current || !enabledRef.current) return;
-        const frameLatencyMs = Date.now() - startedAt;
-        samplingRef.current = adaptSamplingInterval(samplingRef.current, frameLatencyMs);
         const end = performance.now();
+        const elapsed = end - sampleStart;
+        samplingRef.current = adaptSamplingInterval(samplingRef.current, elapsed);
+        if (plan.runPose) failures = poseOk ? 0 : failures + 1;
+        else if (!wantPoseRef.current) failures = 0;
+        latencies.push(Math.round(elapsed));
+        if (latencies.length > 60) latencies.shift();
+        if (poseOk) validCount++;
         windowCount++;
         if (end - windowStart >= 2000) {
           sampleHz = 1000 * windowCount / (end - windowStart);
+          validPoseHz = 1000 * validCount / (end - windowStart);
+          validCount = 0;
           windowStart = end;
           windowCount = 0;
         }
+        const diagnostics = diagnosticsFrom(samplingRef.current,
+          Math.round(result.poseMs), Math.round(result.sceneMs), Math.round(elapsed));
+        diagnostics.sampleIntervalMs = activeInterval();
+        diagnostics.validPoseHz = validPoseHz;
+        diagnostics.analysisP95Ms = latencyP95(latencies);
+        diagnostics.latencySamples = latencies.length;
+        const embedding = embeddingRef.current;
         const measuredHz = sampleHz;
-        setState((current) => ({
-          ...current,
+        const consecutiveFailures = failures;
+        const sceneReady = caps.sceneReady && sceneFailures < 3;
+        setState(current => ({
+          ...current, diagnostics, consecutiveFailures, sceneReady,
+          waitingTooLong: poseOk ? false : current.waitingTooLong,
           validPoseAt: plan.runPose ? (poseOk ? startedAt : null) : current.validPoseAt,
-          keypoints: plan.runPose ? (poseOk ? selectedKeypoints : null) : current.keypoints,
+          keypoints: plan.runPose ? selectedKeypoints : current.keypoints,
           poses: plan.runPose ? poses : current.poses,
           sceneEmbedding: embedding,
-          trainedCompositionScore: plan.runCompositionScore
-            ? trainedScore
-            : current.trainedCompositionScore,
-          lastSceneAt,
-          tooDark: frameStats?.tooDark ?? current.tooDark,
-          headIntrusion: frameStats?.headIntrusion ?? false,
-          statusText:
-            current.poseReady || current.sceneReady
-              ? selectedKeypoints
-                ? current.statusText && current.statusText.includes('手动')
-                  ? current.statusText
-                  : null
-                : poseMessage || current.statusText
-              : current.statusText,
-          lastSampleAt: Date.now(),
+          trainedCompositionScore: plan.runCompositionScore ? trainedScore : current.trainedCompositionScore,
+          lastSceneAt: plan.runScene && result.embedding ? startedAt : current.lastSceneAt,
+          tooDark: stats?.tooDark ?? current.tooDark,
+          headIntrusion: stats?.headIntrusion ?? false,
+          statusText: plan.runPose ? (pose?.message || null) : current.statusText,
+          lastSampleAt: startedAt,
           sampleHz: measuredHz,
-          consecutiveFailures: plan.runPose && !poseOk ? current.consecutiveFailures + 1 : 0,
-          diagnostics: diagnosticsFrom(
-            samplingRef.current,
-            poseLatencyMs,
-            sceneLatencyMs,
-            frameLatencyMs,
-          ),
         }));
-      } catch {
-        if (cancelled || generation !== generationRef.current) return;
+      } catch (error) {
+        if (stale()) return;
+        failures++;
+        if (failures <= 3) console.warn('[FrameLineVision]', stage, failures,
+          error instanceof Error ? error.name : 'unknown');
         samplingRef.current = noteSkippedFrame(samplingRef.current);
-        const diagnostics = diagnosticsFrom(samplingRef.current, 0, 0, Date.now() - startedAt);
-        setState((current) => ({
-          ...current,
-          validPoseAt: null,
-          poses: [],
-          keypoints: null,
-          diagnostics,
-          sampleHz: 0,
-          consecutiveFailures: current.consecutiveFailures + 1,
+        const diagnostics = diagnosticsFrom(samplingRef.current, 0, 0, Math.round(performance.now() - start));
+        const consecutiveFailures = failures;
+        setState(current => ({
+          ...current, validPoseAt: null, poses: [], keypoints: null, diagnostics,
+          sampleHz: 0, consecutiveFailures,
         }));
       } finally {
         snapshot?.dispose();
-        if (snapshotPath) {
-          void cleanupSnapshot(snapshotPath);
-        }
-        if (generation === generationRef.current) inFlightRef.current = false;
-        if (!cancelled && generation === generationRef.current && enabledRef.current) {
-          // 采样周期按请求起点计算，避免把等待帧和推理耗时再次叠加。
-          scheduleNext(Math.max(16, samplingRef.current.intervalMs - (Date.now() - startedAt)));
+        inFlightRef.current = false;
+        if (!stale()) {
+          scheduleNext(nextSampleDelay(activeInterval(), performance.now() - start, failures));
         }
       }
     };
 
-    scheduleNext(samplingRef.current.intervalMs);
+    scheduleNext(350);
     return () => {
       cancelled = true;
-      if (timer) {
-        clearTimeout(timer);
-      }
+      if (timer) clearTimeout(timer);
     };
-  }, [cameraReady, takeSample, enabled]);
+  }, [cameraReady, takeSample, enabled, paused, revision, horizonFeed]);
 
   return state;
 }

@@ -32,6 +32,21 @@ describe('three-part level', () => {
     assert.equal(lost, LEVEL_OFF);
     assert.equal(stepLevel(lost, 1500, 0, true, false).mode, 'settling');
   });
+
+  it('holds settling through a minor tremor up to 1.8° without flickering back to tilted', () => {
+    const tilted = stepLevel(LEVEL_OFF, 0, 5, true, true);
+    const settling = stepLevel(tilted, 100, 1.0, true, false);
+    assert.equal(settling.mode, 'settling');
+    const tremor = stepLevel(settling, 300, 1.5, true, false);
+    assert.equal(tremor.mode, 'settling');
+    assert.equal(tremor.since, 100);
+    // 超过 1.8° 退出滞回时退回 tilted
+    assert.equal(stepLevel(tremor, 400, 1.9, true, false).mode, 'tilted');
+    // 回到 1.2° 内且稳住累计满 500ms 后锁定
+    const locked = stepLevel(tremor, 600, 0.8, true, false);
+    assert.equal(locked.mode, 'locked');
+    assert.equal(locked.haptic, true);
+  });
 });
 
 describe('portrait screen geometry', () => {

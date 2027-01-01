@@ -1,6 +1,7 @@
 import type { GuidanceSnapshot, GuidanceState, PoseKeypoint, TemplateSpec } from '../types';
 import { DARK_HINT } from '../vision/frameStats';
 import {
+  HORIZON_EXIT_DEG,
   evaluatePortraitStep1,
   evaluatePortraitStep2,
   isStep1ExitMisaligned,
@@ -246,6 +247,38 @@ function hiddenOutput(state: PortraitFsmState): PortraitFsmOutput {
 }
 
 function idleOutput(input: PortraitFsmInput): PortraitFsmOutput {
+  const tilted =
+    !input.tooDark &&
+    !input.shaking &&
+    input.horizonReliable &&
+    Number.isFinite(input.rollDeg) &&
+    Math.abs(input.rollDeg) > HORIZON_EXIT_DEG;
+
+  if (tilted) {
+    return {
+      state: { phase: 'idle', pendingSince: null, alignedAt: null },
+      snapshot: {
+        state: 'IDLE',
+        lockedTemplateId: null,
+        step: {
+          id: 'horizon',
+          state: 'IDLE',
+          message: input.rollDeg > 0 ? '向左旋转一点' : '向右旋转一点',
+          direction: input.rollDeg > 0 ? 'rotate_ccw' : 'rotate_cw',
+          satisfied: false,
+        },
+        compositionScore: null,
+      },
+      step1: null,
+      step2: null,
+      haptic: false,
+      guidesVisible: true,
+      fading: false,
+      alignedVisual: false,
+      showSilhouette: false,
+    };
+  }
+
   return {
     state: { phase: 'idle', pendingSince: null, alignedAt: null },
     snapshot: {

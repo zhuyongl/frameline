@@ -96,7 +96,9 @@ export interface LandscapeEvalResult {
 }
 
 export function evaluateLandscape(input: LandscapeEvalInput): LandscapeEvalResult {
-  const horizonErrorDeg = input.horizonReliable ? Math.abs(input.rollDeg) : 90;
+  // 平放、缺测时仍可调整已点选的主体，但不能据此宣布水平达标。
+  const measured = input.horizonReliable && Number.isFinite(input.rollDeg);
+  const horizonErrorDeg = measured ? Math.abs(input.rollDeg) : 90;
   const target =
     input.scene === 'subject' && input.subject
       ? nearestTarget(input.subject, intersectionTargets(input.template))
@@ -104,7 +106,7 @@ export function evaluateLandscape(input: LandscapeEvalInput): LandscapeEvalResul
   const compositionError =
     input.scene === 'subject' && input.subject && target ? subjectOffset(input.subject, target) : 0;
 
-  const horizonOk = input.horizonReliable && isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG);
+  const horizonOk = measured && isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG);
   const compositionOk = input.scene === 'wide' || compositionError <= SUBJECT_ENTER_OFFSET;
   const aligned = !input.shaking && !input.tooDark && horizonOk && compositionOk;
 
@@ -130,10 +132,9 @@ function buildStep(
   if (input.tooDark) {
     return step('dark', DARK_HINT, null, false);
   }
-  if (!input.horizonReliable) {
-    return step('flat', '把手机立起来对准远处', null, false);
-  }
-  if (!isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG)) {
+  const measured = input.horizonReliable && Number.isFinite(input.rollDeg);
+  if (!measured && !target) return step('flat', '', null, false);
+  if (measured && !isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG)) {
     if (input.rollDeg > 0) {
       return step('horizon-ccw', '向左旋转一点', 'rotate_ccw', false);
     }
@@ -161,6 +162,7 @@ function buildStep(
       return step('tilt-down', '镜头往下一点', 'down', false);
     }
   }
+  if (!measured) return step('flat', '', null, false);
   return step('subject-ok', '构图已对齐', null, true);
 }
 

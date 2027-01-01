@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { planFrameTasks } from './frameScheduler';
-import { createFrameRequest, visibleFrameRect } from './frameRequest';
+import { analysisSize, createFrameRequest, visibleFrameRect } from './frameRequest';
 
-describe('iOS camera frame handoff', () => {
+describe('camera frame handoff', () => {
+  it('bounds Android analysis memory without upscaling or distorting the image', () => {
+    assert.deepEqual(analysisSize(640, 480), { width: 480, height: 360 });
+    assert.deepEqual(analysisSize(1080, 1920), { width: 270, height: 480 });
+    assert.deepEqual(analysisSize(320, 240), { width: 320, height: 240 });
+    assert.throws(() => analysisSize(0, 480));
+  });
   it('permits a single request and drops late copies after cancellation', async () => {
     let id = 0;
     let released = 0;

@@ -55,7 +55,7 @@ export interface SmartRouteInput {
 }
 
 /**
- * 智能模式分流状态机（遵循 TECH_DESIGN.md §2.2）。
+ * 智能分流的判定顺序和切换时长见 docs/ARCHITECTURE.md#smart-route。
  * 自动分流只更新内部 ResolvedScene，不改写用户的 CaptureIntent。
  */
 export function stepSmartRoute(
@@ -175,4 +175,12 @@ export function stepSmartRoute(
     pendingSince: null,
     ambiguousMultiPerson: false,
   };
+}
+
+/** 轮询同一帧只检查过期，不让等价的分流结果重复触发取景页渲染。 */
+export function stableSmartRoute(current: SmartRouteState, input: SmartRouteInput) {
+  const next = stepSmartRoute(current, input);
+  return current.scene === next.scene && current.pendingScene === next.pendingScene &&
+    current.pendingSince === next.pendingSince && current.ambiguousMultiPerson === next.ambiguousMultiPerson
+    ? current : next;
 }

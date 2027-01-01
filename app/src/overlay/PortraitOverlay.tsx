@@ -6,7 +6,7 @@ import type { LevelState } from '../engine/level';
 import type { PortraitStep2Result } from '../engine/portrait';
 import type { GuidanceDirection, TemplateSpec } from '../types';
 import { framingCorners, poseMarker } from './geometry';
-import { GOLD, GuidePath, guideSymbol, LevelMeter, MINT, SHADOW, useGuideOpacity, WHITE } from './GuidePrimitives';
+import { GOLD, GuidePath, guideSymbol, MINT, SHADOW, useGuideOpacity, WHITE } from './GuidePrimitives';
 
 function TargetRing({ x, y }: { x: number; y: number }) {
   const scale = useRef(new Animated.Value(1)).current;
@@ -99,7 +99,6 @@ export function PortraitOverlay({
           </Group>
         )}
       </Canvas>
-      <LevelMeter level={level} />
       {marker && <TargetRing key={focus?.id} x={marker.tx} y={marker.ty} />}
       {hint || showSkipButton ? (
         <View pointerEvents="box-none" style={styles.hintWrap}>

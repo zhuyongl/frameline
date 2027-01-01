@@ -5,7 +5,7 @@ import type { LandscapeEvalResult } from '../engine/landscape';
 import type { LevelState } from '../engine/level';
 import type { GuidanceDirection } from '../types';
 import { compositionGuideLines } from './geometry';
-import { GuidePath, guideSymbol, LevelMeter, MINT, SHADOW, useGuideOpacity, WHITE } from './GuidePrimitives';
+import { GuidePath, guideSymbol, MINT, SHADOW, useGuideOpacity, WHITE } from './GuidePrimitives';
 
 export function LandscapeOverlay({
   width, height, level, evalResult, visible, alignedVisual, fading, hint, direction, guideOpacity = 1,
@@ -42,7 +42,6 @@ export function LandscapeOverlay({
           </Group>
         )}
       </Canvas>
-      <LevelMeter level={level} landscape />
       {hint ? (
         <View style={styles.hintWrap}>
           <Text style={[styles.hintText, alignedVisual && styles.hintAligned]}>

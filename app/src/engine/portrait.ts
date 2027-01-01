@@ -42,7 +42,7 @@ export interface PortraitStep1Input {
 
 export interface PortraitStep1Result {
   aligned: boolean;
-  errors: { center: number; height: number; headroom: number; rollDeg: number } | null;
+  errors: { center: number; height: number; headroom: number; rollDeg: number | null } | null;
   requiresReframe: boolean;
   person: PersonObservation | null;
   step: GuidanceStep;
@@ -120,12 +120,13 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
   const { person } = input;
   const target = targetObservation(input.template);
   const dx = person ? person.cx - target.cx : 0;
-  const errors = person && input.horizonReliable && Number.isFinite(input.rollDeg)
+  const measured = input.horizonReliable && Number.isFinite(input.rollDeg);
+  const errors = person
     ? {
         center: Math.abs(dx),
         height: Math.abs(person.heightRatio - target.heightRatio),
         headroom: Math.abs(person.headroom - target.headroom),
-        rollDeg: Math.abs(input.rollDeg),
+        rollDeg: measured ? Math.abs(input.rollDeg) : null,
       }
     : null;
   function result(hint: GuidanceStep, requiresReframe = false): PortraitStep1Result {
@@ -138,15 +139,12 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
   if (input.tooDark && !input.person) {
     return result(step('dark', DARK_HINT, null, false, 'STEP1_FRAMING'), true);
   }
-  if (!input.horizonReliable || !Number.isFinite(input.rollDeg)) {
-    return result(step('flat', '把手机立起来对准对方', null, false, 'STEP1_FRAMING'), true);
-  }
-  if (!isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG)) {
+  if (measured && !isHorizonLevel(input.rollDeg, HORIZON_ENTER_DEG)) {
     const direction: GuidanceDirection = input.rollDeg > 0 ? 'rotate_ccw' : 'rotate_cw';
     const message = input.rollDeg > 0 ? '向左旋转一点' : '向右旋转一点';
     return result(step('horizon', message, direction, false, 'STEP1_FRAMING'));
   }
-  if (!input.person || !errors || !Object.values(errors).every(Number.isFinite)) {
+  if (!input.person || !errors || ![errors.center, errors.height, errors.headroom].every(Number.isFinite)) {
     return result(step('no-person', '请让对方站进取景框', null, false, 'STEP1_FRAMING'), true);
   }
 
@@ -169,7 +167,7 @@ export function evaluatePortraitStep1(input: PortraitStep1Input): PortraitStep1R
   const pitchHint = portraitPitchAdvice(
     input.template.framing,
     input.pitchDeg,
-    input.horizonReliable,
+    measured,
   );
   if (pitchHint) {
     return result(
@@ -229,7 +227,7 @@ export function isStep1ExitMisaligned(resultValue: PortraitStep1Result, shaking:
     exceeds(errors.center, CENTER_EXIT) ||
     exceeds(errors.height, HEIGHT_EXIT) ||
     exceeds(errors.headroom, HEADROOM_EXIT) ||
-    exceeds(errors.rollDeg, HORIZON_EXIT_DEG);
+    (errors.rollDeg != null && exceeds(errors.rollDeg, HORIZON_EXIT_DEG));
 }
 
 function jointAngle(a?: PoseKeypoint, b?: PoseKeypoint, c?: PoseKeypoint): number | null {

@@ -5,6 +5,7 @@
  */
 export { LandscapeOverlay } from './LandscapeOverlay';
 export { PortraitOverlay } from './PortraitOverlay';
+export { LevelMeter } from './GuidePrimitives';
 export { PortraitHud, usePortraitHudState } from './PortraitHud';
 export { GhostOverlay } from './GhostOverlay';
 export { PermissionGate } from './PermissionGate';

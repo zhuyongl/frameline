@@ -100,8 +100,9 @@ export function stepLandscapeFsm(
     snapshot: {
       state: guidanceState,
       lockedTemplateId: evalResult.scene === 'subject' ? evalResult.template : 'wide-thirds',
-      step: guidesVisible ? evalResult.step : null,
-      compositionScore: scoreFromError(combinedError(evalResult)),
+      step: guidesVisible && evalResult.step.message ? evalResult.step : null,
+      compositionScore: input.horizonReliable && Number.isFinite(input.rollDeg)
+        ? scoreFromError(combinedError(evalResult)) : null,
     },
   };
 }

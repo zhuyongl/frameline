@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import type { NativeRealtimeResult, NativeTrainedModelsResult } from '../../modules/frameline-vision/src/FramelineVisionModule';
 
 import type { PoseKeypoint } from '../types';
 import { POSE_KEYPOINT_COUNT } from '../types';
@@ -24,6 +25,8 @@ export interface VisionSceneResult {
 }
 
 interface NativeVisionModule {
+  prepareRealtime?(pose: boolean, scene: boolean): Promise<VisionPrepareResult & NativeTrainedModelsResult>;
+  analyzeRgba?(pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean): Promise<NativeRealtimeResult>;
   prepare(): Promise<{ poseReady: boolean; sceneReady: boolean; message: string }>;
   detectPose(imagePath: string): Promise<{
     ok: boolean;
@@ -80,6 +83,33 @@ export async function prepareNativeVision(): Promise<VisionPrepareResult> {
       message: '姿势识别暂不可用，仍可手动选模板拍照',
     };
   }
+}
+
+export async function prepareRealtime(pose: boolean, scene: boolean) {
+  if (Platform.OS === 'android') {
+    if (!nativeModule?.prepareRealtime || !nativeModule.analyzeRgba) {
+      throw new Error('当前原生包不支持内存帧，请更新安装包');
+    }
+    return nativeModule.prepareRealtime(pose, scene);
+  }
+  const ready = await prepareNativeVision();
+  return { ...ready, compositionReady: false, poseTowerReady: false };
+}
+
+export async function analyzeRgba(
+  pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean,
+) {
+  if (!nativeModule?.analyzeRgba) throw new Error('当前设备不支持内存帧');
+  const result = await nativeModule.analyzeRgba(pixels, width, height, pose, scene);
+  const raw = result.pose;
+  const poses = raw?.ok ? parsePoseList(raw.poses, raw.keypoints) : [];
+  const vector = result.scene?.embedding;
+  return {
+    pose: { ok: raw?.ok === true, poses, message: raw?.message ?? '' },
+    embedding: result.scene?.ok && vector?.length === 512 ? Float32Array.from(vector) : null,
+    poseMs: result.poseMs,
+    sceneMs: result.sceneMs,
+  };
 }
 
 export async function detectPoseFromImage(imagePath: string): Promise<VisionPoseResult> {
@@ -157,7 +187,6 @@ export async function loadTrainedModelStatus(): Promise<{
     };
   }
   try {
-    await prepareNativeVision();
     const result = await nativeModule.trainedModels();
     return {
       compositionReady: Boolean(result.compositionReady),

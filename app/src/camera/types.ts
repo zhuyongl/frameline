@@ -17,6 +17,7 @@ export interface FocusIndicatorState {
   viewX: number;
   viewY: number;
   locked: boolean;
+  lockLabel?: string | null;
 }
 
 export const ZOOM_PRESETS = [0.5, 1, 2, 3] as const;

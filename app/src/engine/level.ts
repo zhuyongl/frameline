@@ -1,6 +1,7 @@
 import { horizonLineAngleDeg, isHorizonLevel } from '../camera/horizon';
 
 export const HORIZON_ENTER_DEG = 1.2;
+export const HORIZON_SETTLE_EXIT_DEG = 1.8;
 export const HORIZON_EXIT_DEG = 2.6;
 export const LEVEL_HOLD_MS = 500;
 
@@ -29,14 +30,18 @@ export function stepLevel(
   if (previous.mode === 'locked' && error < HORIZON_EXIT_DEG && !rotationRequested) {
     return previous.haptic ? { ...previous, haptic: false } : previous;
   }
-  if (!isHorizonLevel(roll, HORIZON_ENTER_DEG)) {
+  const entered = isHorizonLevel(roll, HORIZON_ENTER_DEG);
+  const settlingHold =
+    previous.mode === 'settling' && error <= HORIZON_SETTLE_EXIT_DEG && !rotationRequested;
+
+  if (!entered && !settlingHold) {
     return {
       mode: 'tilted', angle: horizonLineAngleDeg(roll), since: now, haptic: false,
       correcting: previous.correcting || error >= HORIZON_EXIT_DEG,
     };
   }
   const since = previous.mode === 'settling' ? previous.since : now;
-  if (now - since < LEVEL_HOLD_MS) {
+  if (!entered || now - since < LEVEL_HOLD_MS) {
     return { mode: 'settling', angle: 0, since, correcting: previous.correcting, haptic: false };
   }
   return { mode: 'locked', angle: 0, since: now, correcting: false, haptic: previous.correcting };

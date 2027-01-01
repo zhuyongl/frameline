@@ -35,6 +35,17 @@ function clonePose(template: TemplateSpec): PoseKeypoint[] {
 }
 
 describe('portrait framing and pose tolerance', () => {
+  it('keeps person framing independent of an unmeasurable tilt', () => {
+    const template = templateById('street-01');
+    const person = observePerson(clonePose(template))!;
+    const base = { template, person, currentZoom: 1, shaking: false, horizonReliable: false, rollDeg: NaN };
+    const result = evaluatePortraitStep1(base);
+    assert.equal(result.errors?.rollDeg, null);
+    assert.equal(result.step.id, 'framing-ok');
+    const off = evaluatePortraitStep1({ ...base, person: { ...person, cx: person.cx + 0.22 } });
+    assert.equal(off.step.id, 'pan-right');
+  });
+
   it('asks the photographer to pan in screen space when the person is off center', () => {
     const template = templateById('street-01');
     const person = observePerson(clonePose(template));

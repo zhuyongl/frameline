@@ -33,12 +33,13 @@ import { observePerson } from '../engine/portrait';
 import {
   INITIAL_SMART_ROUTE_STATE,
   freshPose,
-  stepSmartRoute,
+  stableSmartRoute,
   tappedSubject,
   type SmartRouteState,
 } from '../engine/smartRoute';
 import { useLandscapeGuidance } from '../engine/useLandscapeGuidance';
 import { usePortraitGuidance } from '../engine/usePortraitGuidance';
+import { useSharedLevel } from '../engine/useSharedLevel';
 import { useUnifiedVision } from '../engine/useUnifiedVision';
 import { useFrameSource } from '../vision/useFrameSource';
 import {
@@ -46,6 +47,7 @@ import {
   GhostOverlay,
   ImportFlow,
   LandscapeOverlay,
+  LevelMeter,
   PermissionGate,
   PortraitHud,
   PortraitOverlay,
@@ -97,6 +99,7 @@ import {
 } from './countdown';
 import { isTransientCameraError, toUserCameraMessage } from './errors';
 import { normalizeExposureBias } from './exposure';
+import { focusLockStatusAfterNative, resolveLockCapabilities } from './focusLock';
 import {
   loadAspectRatio,
   loadCaptureIntent,
@@ -117,7 +120,7 @@ import {
   type GuideVisibility,
 } from './previewGesture';
 import type { FocusIndicatorState, LockedSubjectPoint } from './types';
-import { useHorizon } from './useHorizon';
+import { useHorizonFeed } from './useHorizon';
 import {
   clamp,
   displayZoomRange,
@@ -222,6 +225,7 @@ export function CameraScreen() {
   const hideBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const capturingRef = useRef(false);
   const cameraReadyRef = useRef(false);
+  const focusSeqRef = useRef(0);
   const pendingExposureRef = useRef<number | null>(null);
   const exposureInFlightRef = useRef(false);
   const queueControllerRef = useRef<CaptureQueueController | null>(null);
@@ -323,13 +327,20 @@ export function CameraScreen() {
   const previewAspect = previewAspectValue(aspectRatio, isLandscape);
   const { frameOutput, takeSample } = useFrameSource(cameraRef, previewAspect);
   const [disableFrameOutput, setDisableFrameOutput] = useState(false);
-  const visionEnabled = hasPermission && appActive && guidesEnabled && !importOpen;
-  const sensorActive = visionEnabled && !countdown.active && !isGhostOnly;
-  const horizon = useHorizon(sensorActive);
+  const visionEngineEnabled = hasPermission && appActive && guideVisibility !== 'hidden' && !importOpen;
+  const cameraOutputs = useMemo(() => frameOutput && !disableFrameOutput
+    ? [photoOutput, frameOutput] : [photoOutput], [photoOutput, frameOutput, disableFrameOutput]);
+  const visionSamplingPaused = modalBlocking || countdown.active || isGhostOnly || disableFrameOutput;
+  const sensorActive = visionEngineEnabled && !modalBlocking && !countdown.active && !isGhostOnly;
+  const horizonFeed = useHorizonFeed(sensorActive);
 
   const landscapeRuleScoreRef = useRef<number | null>(null);
   const unifiedVision = useUnifiedVision({
-    enabled: visionEnabled && !disableFrameOutput,
+    horizonFeed,
+    enabled: visionEngineEnabled && !disableFrameOutput,
+    revision: JSON.stringify([intent, aspectRatio, isLandscape, nativeZoom, referenceOverlay?.templateId,
+      manualPortraitTemplateId, flippedHorizontal, lockedSubject?.x, lockedSubject?.y]),
+    paused: visionSamplingPaused,
     takeSample,
     cameraReady,
     resolvedScene,
@@ -376,7 +387,7 @@ export function CameraScreen() {
   const portraitGuidance = usePortraitGuidance({
     active: portraitActive,
     vision: unifiedVision,
-    horizon,
+    horizonFeed,
     currentZoom: displayZoom,
     lockedSubject,
     manualTemplateId:
@@ -389,7 +400,7 @@ export function CameraScreen() {
 
   const landscapeGuidance = useLandscapeGuidance({
     active: landscapeActive,
-    horizon,
+    horizonFeed,
     lockedSubject,
     template: landscapeTemplate,
     currentZoom: displayZoom,
@@ -399,6 +410,30 @@ export function CameraScreen() {
     paused: countdown.active,
   });
   landscapeRuleScoreRef.current = landscapeGuidance.snapshot.compositionScore;
+
+  const sharedLevelActive =
+    sensorActive &&
+    overlaysVisible &&
+    !unifiedVision.tooDark &&
+    !(portraitActive && (portraitGuidance.showSilhouette || portraitGuidance.state.phase === 'pose_unavailable')) &&
+    !(portraitActive && !portraitGuidance.guidesVisible) &&
+    !(landscapeActive && !landscapeGuidance.guidesVisible);
+  const rotationRequested =
+    (portraitActive &&
+      (portraitGuidance.step1?.step.id === 'horizon' ||
+        portraitGuidance.snapshot.step?.id === 'horizon')) ||
+    (landscapeActive && (landscapeGuidance.evalResult?.step.id.startsWith('horizon-') ?? false));
+  const suppressLevelHaptic =
+    countdown.active ||
+    Boolean(portraitActive && portraitGuidance.step1?.aligned) ||
+    Boolean(landscapeActive && landscapeGuidance.evalResult?.aligned);
+  const sharedLevel = useSharedLevel({
+    enabled: sharedLevelActive,
+    horizonFeed,
+    rotationRequested,
+    suppressHaptic: suppressLevelHaptic,
+    hapticsEnabled,
+  });
 
   const landscapeScene = routeLandscapeScene(
     resolvedScene === 'landscape' ? 'landscape' : 'portrait',
@@ -415,17 +450,17 @@ export function CameraScreen() {
   // 智能模式自动分流：单人明确入画 → 人像，无人 → 风景，多人或未识别时保守等待点选。
   useEffect(() => {
     const syncSmartRoute = () => {
-      if (countdown.active) return;
+      if (countdown.active || modalBlocking) return;
       const sampledAt = unifiedVision.validPoseAt;
       const now = Date.now();
       const validPoses = unifiedVision.poses.filter((pose) => observePerson(pose) != null);
       const primaryHeight = observePerson(unifiedVision.keypoints)?.heightRatio ?? 0;
       setSmartRoute((current) =>
-        stepSmartRoute(current, {
+        stableSmartRoute(current, {
           intent,
           // 只有新样本才能推进切换计时，重复轮询同一帧只检查过期。
           now: sampledAt ?? now,
-          shaking: horizon.shaking,
+          shaking: horizonFeed.get().shaking,
           detectorReady: cameraReady && freshPose(unifiedVision.poseReady, sampledAt, now),
           referenceScene: referenceOverlay?.scene ?? null,
           tappedScene: intent === 'smart' ? tappedSmartScene : null,
@@ -442,8 +477,9 @@ export function CameraScreen() {
     const timer = setInterval(syncSmartRoute, 250);
     return () => clearInterval(timer);
   }, [
-    horizon.shaking,
+    horizonFeed,
     intent,
+    modalBlocking,
     referenceOverlay,
     tappedSmartScene,
     unifiedVision.keypoints,
@@ -576,6 +612,7 @@ export function CameraScreen() {
         return;
       }
 
+      const seq = ++focusSeqRef.current;
       const nx = clampPoint(viewX / size.width);
       const ny = clampPoint(viewY / size.height);
       const hitPose = freshPose(cameraReadyRef.current, validPoseAtRef.current, Date.now()) &&
@@ -589,8 +626,14 @@ export function CameraScreen() {
         }
         setLockedSubject({ x: nx, y: ny, mode: subjectMode });
       }
-      setFocus({ viewX, viewY, locked });
-      scheduleHideFocus(locked);
+      // G03：原生锁定未确认前不预先显示已锁定，避免虚假状态残留。
+      setFocus({ viewX, viewY, locked: false, lockLabel: null });
+      scheduleHideFocus(false);
+
+      const caps = resolveLockCapabilities(camera.controller?.device);
+      let focusToOk = false;
+      let exposureLockOk = false;
+      let focusLockOk = false;
 
       try {
         const modes = meteringModesFor(camera.controller);
@@ -598,24 +641,70 @@ export function CameraScreen() {
           { x: viewX, y: viewY },
           {
             responsiveness: 'snappy',
-            adaptiveness: locked ? 'locked' : 'continuous',
+            adaptiveness: locked && caps.canLockAny ? 'locked' : 'continuous',
             autoResetAfter: null,
             ...(modes ? { modes } : {}),
           },
         );
-
-        if (locked && camera.controller) {
-          if (camera.controller.device.supportsExposureLocking) {
-            await camera.controller.lockCurrentExposure();
-          }
-          if (camera.controller.device.supportsFocusLocking) {
-            await camera.controller.lockCurrentFocus();
-          }
-        }
+        focusToOk = true;
       } catch (error) {
-        if (!isTransientCameraError(error)) {
-          showBanner(toUserCameraMessage(error, '对焦失败，请再点一次画面'));
+        if (seq !== focusSeqRef.current) {
+          return;
         }
+        if (!isTransientCameraError(error)) {
+          showBanner(toUserCameraMessage(error, locked ? '锁定失败，请再试一次' : '对焦失败，请再点一次画面'));
+        }
+        setFocus((current) => (current ? { ...current, locked: false, lockLabel: null } : null));
+        return;
+      }
+
+      if (seq !== focusSeqRef.current) {
+        return;
+      }
+
+      if (locked && camera.controller) {
+        if (caps.canLockExposure) {
+          try {
+            await camera.controller.lockCurrentExposure();
+            exposureLockOk = true;
+          } catch {
+            exposureLockOk = false;
+          }
+        }
+        if (seq !== focusSeqRef.current) {
+          return;
+        }
+        if (caps.canLockFocus) {
+          try {
+            await camera.controller.lockCurrentFocus();
+            focusLockOk = true;
+          } catch {
+            focusLockOk = false;
+          }
+        }
+      }
+
+      if (seq !== focusSeqRef.current) {
+        return;
+      }
+
+      const outcome = focusLockStatusAfterNative({
+        requestedLock: locked,
+        canLockExposure: caps.canLockExposure,
+        canLockFocus: caps.canLockFocus,
+        focusToOk,
+        exposureLockOk,
+        focusLockOk,
+      });
+      setFocus({
+        viewX,
+        viewY,
+        locked: outcome.locked,
+        lockLabel: outcome.lockLabel,
+      });
+      scheduleHideFocus(outcome.locked);
+      if (outcome.bannerMessage) {
+        showBanner(outcome.bannerMessage);
       }
     },
     [showBanner],
@@ -923,6 +1012,9 @@ export function CameraScreen() {
 
   const onCameraStopped = () => {
     cameraReadyRef.current = false;
+    // 停止会话后，旧镜头迟到的对焦结果不能恢复锁定标记。
+    focusSeqRef.current++;
+    setFocus(null);
     setCountdown(cancelCountdown);
     setCameraReady(false);
   };
@@ -1173,7 +1265,7 @@ export function CameraScreen() {
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={appActive && !importOpen}
-          outputs={frameOutput && !disableFrameOutput ? [photoOutput, frameOutput] : [photoOutput]}
+          outputs={cameraOutputs}
           orientationSource={frameOutput ? 'interface' : 'device'}
           zoom={nativeZoom}
           resizeMode="cover"
@@ -1203,7 +1295,7 @@ export function CameraScreen() {
           <LandscapeOverlay
             width={previewSize.width}
             height={previewSize.height}
-            level={landscapeGuidance.level}
+            level={sharedLevel}
             evalResult={landscapeGuidance.evalResult}
             visible={landscapeGuidance.guidesVisible && overlaysVisible}
             alignedVisual={landscapeGuidance.alignedVisual}
@@ -1222,10 +1314,10 @@ export function CameraScreen() {
           <PortraitOverlay
             width={previewSize.width}
             height={previewSize.height}
-            level={portraitGuidance.level}
+            level={sharedLevel}
             template={portraitGuidance.template}
             step2={portraitGuidance.step2}
-            suppressPose={horizon.shaking || (intent === 'smart' && smartRoute.ambiguousMultiPerson)}
+            suppressPose={portraitGuidance.shaking || (intent === 'smart' && smartRoute.ambiguousMultiPerson)}
             visible={portraitGuidance.guidesVisible && overlaysVisible}
             alignedVisual={portraitGuidance.alignedVisual}
             fading={portraitGuidance.fading}
@@ -1242,13 +1334,21 @@ export function CameraScreen() {
           />
         ) : null}
 
+        {overlaysVisible ? (
+          <LevelMeter
+            level={sharedLevel}
+            horizonFeed={horizonFeed}
+            landscape={landscapeActive}
+          />
+        ) : null}
+
         {intent === 'smart' &&
         resolvedScene === 'unknown' &&
         overlaysVisible &&
         !referenceOverlay ? (
           <View pointerEvents="none" style={styles.smartSeekingWrap}>
             <Text style={styles.smartSeekingText}>
-              {disableFrameOutput || unifiedVision.consecutiveFailures >= 3
+              {disableFrameOutput || unifiedVision.waitingTooLong || unifiedVision.consecutiveFailures >= 3
                 ? '实时分析暂不可用，仍可拍照或手选参考'
                 : smartRoute.ambiguousMultiPerson
                   ? '画面有多人，请点选要拍的主体'
@@ -1388,7 +1488,7 @@ export function CameraScreen() {
         <DiagnosticsHud
           visible={diagnosticsVisible}
           diagnostics={unifiedVision.diagnostics}
-          visionActive={visionEnabled && !disableFrameOutput && !countdown.active && !isGhostOnly}
+          visionActive={visionEngineEnabled && !visionSamplingPaused}
           sampleHz={unifiedVision.sampleHz}
           failures={unifiedVision.consecutiveFailures}
         />
@@ -1454,7 +1554,9 @@ export function CameraScreen() {
 
       <View style={styles.statusCenter}>
         {smartStatusLabel ? <Text style={styles.smartBadge}>{smartStatusLabel}</Text> : null}
-        {focus?.locked ? <Text style={styles.lockBadge}>AE/AF 锁定</Text> : null}
+        {focus?.locked ? (
+          <Text style={styles.lockBadge}>{focus.lockLabel ?? 'AE/AF 锁定'}</Text>
+        ) : null}
       </View>
 
       <View style={styles.toolbarGroup}>
@@ -1708,8 +1810,15 @@ export function CameraScreen() {
         onSelectLandscapeTemplate={onSelectLandscapeTemplate}
         diagnosticsVisible={diagnosticsVisible}
         onToggleDiagnostics={setDiagnosticsVisible}
+        engineEnabled={visionEngineEnabled}
+        paused={visionSamplingPaused}
+        ready={unifiedVision.ready}
+        poseChecked={unifiedVision.poseChecked}
+        sceneChecked={unifiedVision.sceneChecked}
         poseReady={unifiedVision.poseReady}
         sceneReady={unifiedVision.sceneReady}
+        degraded={disableFrameOutput}
+        consecutiveFailures={unifiedVision.consecutiveFailures}
         onClose={() => setSettingsModalOpen(false)}
       />
 
@@ -1766,7 +1875,9 @@ function FocusReticle({
           </Text>
         </View>
       ) : null}
-      {focus.locked ? <Text style={styles.focusLockText}>锁定</Text> : null}
+      {focus.locked ? (
+        <Text style={styles.focusLockText}>{focus.lockLabel ?? '锁定'}</Text>
+      ) : null}
     </View>
   );
 }

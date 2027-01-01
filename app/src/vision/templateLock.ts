@@ -51,23 +51,20 @@ export function cycleLockedTemplate(state: TemplateLockState): TemplateLockState
 }
 
 /**
- * 已锁定后，短暂丢检不解锁。
- * 离开原场景超过 3 秒才允许重新匹配。
+ * 手选参考只由用户切换或退出。自动候选连续丢失主体 3 秒后可重新匹配。
+ * 引导每 80 ms 检查一次，状态不变时复用原对象，避免触发整页更新。
  */
 export function noteSubjectPresence(
   state: TemplateLockState,
   hasSubject: boolean,
   now: number,
 ): TemplateLockState {
-  if (!state.lockedTemplateId) {
-    return { ...state, missingSince: null };
-  }
-  if (hasSubject) {
-    return { ...state, missingSince: null };
+  if (!state.lockedTemplateId || state.source === 'manual' || hasSubject) {
+    return state.missingSince == null ? state : { ...state, missingSince: null };
   }
   const missingSince = state.missingSince ?? now;
   if (now - missingSince >= SCENE_LEAVE_MS) {
     return unlockTemplate();
   }
-  return { ...state, missingSince };
+  return state.missingSince == null ? { ...state, missingSince } : state;
 }

@@ -39,6 +39,7 @@ class FramelineVisionModule : Module() {
   private var sceneReady = false
   private var compositionReady = false
   private var poseTowerReady = false
+  private var trainedChecked = false
   private var lastMessage = "尚未准备姿势识别"
   private val inferenceBusy = AtomicBoolean(false)
 
@@ -47,6 +48,15 @@ class FramelineVisionModule : Module() {
 
     AsyncFunction("prepare") {
       prepareInternal()
+    }
+
+    AsyncFunction("prepareRealtime") { pose: Boolean, scene: Boolean ->
+      // 预览只用本地资源。启动与场景检索分别准备，不在相机启动时等待网络。
+      prepareInternal(pose, scene, allowDownload = false)
+    }
+
+    AsyncFunction("analyzeRgba") { pixels: ByteArray, width: Int, height: Int, pose: Boolean, scene: Boolean ->
+      analyzeRgba(pixels, width, height, pose, scene)
     }
 
     AsyncFunction("detectPose") { imagePath: String ->
@@ -88,31 +98,35 @@ class FramelineVisionModule : Module() {
   }
 
   @Synchronized
-  private fun prepareInternal(): Map<String, Any?> {
+  private fun prepareInternal(
+    wantPose: Boolean = true,
+    wantScene: Boolean = true,
+    allowDownload: Boolean = true,
+  ): Map<String, Any?> {
     val context = appContext.reactContext ?: return statusMap("相机还没准备好，稍后再试姿势识别")
     val modelsDir = File(context.filesDir, "frameline-models")
     if (!modelsDir.exists()) {
       modelsDir.mkdirs()
     }
 
-    copyAssetIfPresent(context, "frameline-models/pose_landmarker_full.task", File(modelsDir, POSE_FILENAME))
-    copyAssetIfPresent(context, "frameline-models/mobileclip_s0_vision.onnx", File(modelsDir, CLIP_FILENAME))
-
-    val poseFile = File(modelsDir, POSE_FILENAME)
-    val clipFile = File(modelsDir, CLIP_FILENAME)
-
-    if (!poseFile.exists() || poseFile.length() < 1_000_000L) {
-      lastMessage = "正在准备姿势识别…"
-      downloadFirst(POSE_URLS, poseFile)
+    if (wantPose && !poseReady) {
+      val file = File(modelsDir, POSE_FILENAME)
+      copyAssetIfPresent(context, "frameline-models/pose_landmarker_full.task", file)
+      if (allowDownload && file.length() < 1_000_000L) downloadFirst(POSE_URLS, file)
+      poseReady = file.length() >= 1_000_000L && loadPose(file)
+      android.util.Log.i("FrameLineVision", "pose ready=$poseReady")
     }
-    if (!clipFile.exists() || clipFile.length() < 1_000_000L) {
-      lastMessage = "正在准备场景匹配…"
-      downloadFirst(CLIP_URLS, clipFile)
+    if (!trainedChecked) {
+      loadTrainedModels(modelsDir)
+      trainedChecked = true
     }
-
-    poseReady = loadPose(poseFile)
-    sceneReady = loadClip(clipFile)
-    loadTrainedModels(modelsDir)
+    if (wantScene && !sceneReady) {
+      val file = File(modelsDir, CLIP_FILENAME)
+      copyAssetIfPresent(context, "frameline-models/mobileclip_s0_vision.onnx", file)
+      if (allowDownload && file.length() < 1_000_000L) downloadFirst(CLIP_URLS, file)
+      sceneReady = file.length() >= 1_000_000L && loadClip(file)
+      android.util.Log.i("FrameLineVision", "scene ready=$sceneReady")
+    }
     lastMessage = when {
       poseReady && sceneReady -> "姿势识别已就绪"
       poseReady -> "场景匹配暂不可用，可手动选模板"
@@ -123,7 +137,31 @@ class FramelineVisionModule : Module() {
   }
 
   @Synchronized
-  private fun detectPoseInternal(imagePath: String): Map<String, Any?> {
+  private fun analyzeRgba(
+    pixels: ByteArray, width: Int, height: Int, pose: Boolean, scene: Boolean,
+  ): Map<String, Any?> {
+    require(width in 1..640 && height in 1..640 && pixels.size == width * height * 4)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    return try {
+      bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+      // MPImage 关闭时可能回收底层位图，因此最后才将它交给姿态检测。
+      val start = android.os.SystemClock.elapsedRealtime()
+      val sceneResult = if (scene) encodeSceneInternal(null, bitmap) else null
+      val poseStart = android.os.SystemClock.elapsedRealtime()
+      val poseResult = if (pose) detectPoseInternal(null, bitmap) else null
+      mapOf(
+        "pose" to poseResult,
+        "scene" to sceneResult,
+        "sceneMs" to (poseStart - start).toDouble(),
+        "poseMs" to (android.os.SystemClock.elapsedRealtime() - poseStart).toDouble(),
+      )
+    } finally {
+      recycleQuietly(bitmap)
+    }
+  }
+
+  @Synchronized
+  private fun detectPoseInternal(imagePath: String?, frame: Bitmap? = null): Map<String, Any?> {
     if (!poseReady || poseLandmarker == null) {
       return poseFailure("姿势识别暂不可用")
     }
@@ -133,7 +171,7 @@ class FramelineVisionModule : Module() {
     var bitmap: Bitmap? = null
     var mpImage: MPImage? = null
     return try {
-      bitmap = decodeUprightBitmap(imagePath) ?: return poseFailure("这一帧看不清，请再对准一些")
+      bitmap = frame ?: imagePath?.let(::decodeUprightBitmap) ?: return poseFailure("这一帧看不清，请再对准一些")
       mpImage = BitmapImageBuilder(bitmap).build()
       val result = poseLandmarker!!.detect(mpImage)
       val poses = result.landmarks().mapNotNull { pose ->
@@ -175,13 +213,13 @@ class FramelineVisionModule : Module() {
       poseFailure("姿势识别暂时失败，请再试一次")
     } finally {
       closeQuietly(mpImage)
-      recycleQuietly(bitmap)
+      if (frame == null) recycleQuietly(bitmap)
       inferenceBusy.set(false)
     }
   }
 
   @Synchronized
-  private fun encodeSceneInternal(imagePath: String): Map<String, Any?> {
+  private fun encodeSceneInternal(imagePath: String?, frame: Bitmap? = null): Map<String, Any?> {
     if (!sceneReady || ortSession == null || ortEnv == null) {
       return sceneFailure("场景匹配暂不可用，可手动选模板")
     }
@@ -190,9 +228,9 @@ class FramelineVisionModule : Module() {
     }
     var bitmap: Bitmap? = null
     return try {
-      bitmap = decodeUprightBitmap(imagePath) ?: return sceneFailure("这一帧看不清，请再对准一些")
+      bitmap = frame ?: imagePath?.let(::decodeUprightBitmap) ?: return sceneFailure("这一帧看不清，请再对准一些")
       val tensorData = clipTensor(bitmap)
-      recycleQuietly(bitmap)
+      if (frame == null) recycleQuietly(bitmap)
       bitmap = null
       val inputName = ortSession!!.inputNames.iterator().next()
       OnnxTensor.createTensor(ortEnv, tensorData, longArrayOf(1, 3, 256, 256)).use { tensor ->
@@ -214,7 +252,7 @@ class FramelineVisionModule : Module() {
     } catch (_: Throwable) {
       sceneFailure("场景匹配暂时失败，可手动选模板")
     } finally {
-      recycleQuietly(bitmap)
+      if (frame == null) recycleQuietly(bitmap)
       inferenceBusy.set(false)
     }
   }
@@ -235,6 +273,7 @@ class FramelineVisionModule : Module() {
 
   @Synchronized
   private fun releaseInternal() {
+    trainedChecked = false
     inferenceBusy.set(false)
     try {
       poseLandmarker?.close()
@@ -317,6 +356,7 @@ class FramelineVisionModule : Module() {
     )
   }
 
+  @Synchronized
   private fun trainedModelsInternal(): Map<String, Any?> {
     return mapOf(
       "compositionReady" to compositionReady,
