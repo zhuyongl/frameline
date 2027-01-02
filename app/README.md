@@ -9,11 +9,11 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 | 目录 | 职责与已接入能力 | 验证重点 |
 | --- | --- | --- |
 | [camera](src/camera/) | 三模式、3s/10s 倒计时、持久暂存与后台队列 | 验证队列满、低空间、权限异常与中断恢复 |
-| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | 双端按需帧输出，Android 限尺寸 RGBA、MediaPipe Full、MobileCLIP，iOS Apple Vision | Phase 2 验证 Android 内存帧，同机对比 Lite / Full。Phase 4 再按平台验证 CACNet 与 GAIC |
+| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | 双端按需帧输出，Android 限尺寸 RGBA、MediaPipe Full、MobileCLIP，iOS Apple Vision | Phase 2 验证 Android 内存帧，同机对比 Lite / Full。Phase 3.5 验证 iOS MobileCLIP-S0（构图采用几何规则） |
 | [engine](src/engine/) | 双端统一采样调度、智能分流、镜像、人像两步引导与风景规则 | 实测 3～5 Hz、发热和切换稳定性 |
 | [overlay](src/overlay/) | 三层底栏、参考叠影、轮廓常驻、双层描边与最近拍摄 | 验证单手操作、强光下的可见性与保存提示 |
 | [storage](src/storage/) 与 [import](src/import/) | 模板包、相册导入与[去定位副本](../docs/ARCHITECTURE.md#reference-copy) | 验收仅本次使用、纯叠影、逐张确认、删除与补算 |
-| [types](src/types/) | 三模式意图、参考状态、模板和 A/B 适配器类型 | Phase 4 扩展构图评估，Phase 5 统一校验与回退 |
+| [types](src/types/) | 三模式意图、参考状态、模板和 A/B 适配器类型 | Phase 5 统一校验与回退，构图接口留作 v1.5 路线 D 扩展 |
 
 ### 核心操作
 
@@ -79,7 +79,7 @@ npm run build:apk
 ### 模型、打包和校验
 
 1. [下载脚本](scripts/fetch-models.mjs)按[模型清单](scripts/android-models.json)检查 `assets/models/`。姿态使用 `pose_landmarker_full.task`，场景检索使用 `mobileclip_s0_vision.onnx`。缓存缺失或校验不符时从 Google 和 Hugging Face 下载。网络受限时可手动放入同一版本文件，重跑命令。任一模型校验失败都会停止打包。
-2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只复制到 Debug 专用资源目录。Release 对 APK 和 AAB 内的模型目录做清单校验，额外权重会使打包失败。默认两个基础模型不包含 Phase 4 候选构图模型。
+2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只复制到 Debug 专用资源目录。Release 对 APK 和 AAB 内的模型目录做清单校验，额外权重会使打包失败。v1.0 基础包仅包含姿态与场景模型，不使用预训练构图模型。
 3. 生成后检查压缩包、清单、DEX、ARM64 推理库、Release JS 和包内两个模型的 SHA-256。为防止 R8 误删原生推理依赖，检查 DEX 是否保留 ONNX 的 `TensorInfo`、`OnnxTensor`、`NodeInfo` 类型描述符。APK 额外检查签名、应用标识 `com.frameline.app` 和调试标记。通过后才替换对应交付文件。构建失败时目录中可能仍有上一次的包，请核对命令结果。
 
 ### GitHub Actions
@@ -126,7 +126,7 @@ Android 若在智能取景时卡顿或退出，请先转到[Phase 2.1 采集与�
 
 ### Phase 1 取景辅助回归
 
-复查旧包用[Phase 1 基线记录](../docs/ROADMAP.md#baseline)核对构建号和摘要。[Phase 2 复测记录](../docs/ROADMAP.md#android-build)仅对应指定的本地 Android APK。后续 APK 和 IPA 分别核对各自的原包摘要，iOS 自签后另记安装结果。使用 Release APK 或自签后的 IPA 断网启动，将辅助等级设为「显示」。下表是取景专项速查，完整验收还包括权限、保存恢复、参考与性能。
+复查旧包用[Phase 1 基线记录](../docs/ROADMAP.md#baseline)核对构建号和摘要。[Phase 2 复测记录](../docs/ROADMAP.md#android-build)分别记录云端 APK、未签名 IPA 和本地诊断 APK。后续 APK 和 IPA 分别核对各自的原包摘要，iOS 自签后另记安装结果。使用 Release APK 或自签后的 IPA 断网启动，将辅助等级设为「显示」。下表是取景专项速查，完整验收还包括权限、保存恢复、参考与性能。
 
 | 操作 | 预期 |
 | --- | --- |
@@ -158,6 +158,8 @@ adb shell dumpsys battery
 <a id="ios-ipa"></a>
 
 ## iOS 真机打包与自签
+
+`3ccfc7f` 的历史 IPA 仅用于 Apple Vision 和缺模型降级对照。Build 3 在 macOS 执行 `node scripts/fetch-models.mjs --ios` 后再进行 iOS Prebuild、`pod install` 与归档，工作流已包含这些步骤。
 
 ### 1. GitHub Actions 生成未签名 IPA
 
@@ -192,3 +194,14 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'IPA 校�
 | 无场景模型时导入私人参考 | Apple Vision 正常时可手选、叠影、重启恢复和删除。待编码条目不进入自动推荐 |
 
 记录提交号、设备、iOS 版本、IPA 哈希、有效帧频、延迟、温升和异常日志。详细分工见[Phase 1 计划](../docs/ROADMAP.md#stage-1)。 Phase 2 复查新帧、资源释放和恢复，Phase 6 换用正式候选包重复走查。
+
+<a id="model-release"></a>
+
+## v1.0 双端模型验包（P0，原生 IPA 待验证）
+
+[Android 验包](scripts/build_android.py)检查双模型和推理库。[IPA 校验](scripts/verify_ipa.py)检查应用结构、平台、权限、离线 JS 和唯一的场景模型。Release 缺少、重复、损坏或夹带未批准权重时停止上传。Debug 可测试缺模型降级。
+
+1. **构建前**　锁定[场景模型版本](../docs/MODEL_TRAINING.md#mobileclip)和转换产物摘要。构建机从已获授权、可追溯的来源获取资源，校验后再执行 Prebuild。正式候选包缺场景权重就失败，单独保留能模拟故障的测试构建。
+2. **资源入包**　[准备脚本](scripts/fetch-models.mjs)按[共享清单](scripts/android-models.json)验证 ONNX，将副本放进 `modules/frameline-vision/ios/Resources/`。本地 Pod 将其复制到应用主包，[Expo 插件](plugins/withFramelineModels.js)配置模块化头文件，Apple Vision 继续负责姿态。
+3. **归档检查**　对照平台清单检查 APK 和 IPA 内实际资源、摘要与所需运行库。编译资源按产物文件清单验完整性，另记来源摘要。v1.0 仅打包已验收的姿态与场景模型。测试缺文件、错散列、错误版本和未批准权重时应拒绝产物上传。
+4. **真机验证**　先核对原包 SHA-256，iOS 再本地自签。断网新装、清缓存重启，实测准备、编码、Top-3、导入与补算；测试包单独演练损坏与恢复。按[发布清单](../docs/ROADMAP.md#mobile-tests)记录 T04～T08，附构建号、设备、模型清单与耗时。

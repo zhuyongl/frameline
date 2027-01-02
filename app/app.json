@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
-      "buildNumber": "2",
+      "buildNumber": "3",
       "bundleIdentifier": "com.frameline.app",
       "requireFullScreen": true,
       "infoPlist": {
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "com.frameline.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "permissions": [
         "android.permission.CAMERA"
       ],

@@ -48,6 +48,16 @@ class FramelineVisionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FramelineVision")
 
+    // 只读取本应用上一次退出的系统分类和资源计数，不读取堆栈、路径或画面。
+    OnCreate {
+      if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+        val manager = appContext.reactContext?.getSystemService(android.app.ActivityManager::class.java)
+        manager?.getHistoricalProcessExitReasons(null, 0, 1)?.firstOrNull()?.let { exit ->
+          android.util.Log.i("FrameLineVision", "previousExit time=${exit.timestamp} reason=${exit.reason} status=${exit.status} pssKb=${exit.pss} rssKb=${exit.rss}")
+        }
+      }
+    }
+
     AsyncFunction("resourcePressure") {
       val context = appContext.reactContext
       val info = android.app.ActivityManager.MemoryInfo()
@@ -151,13 +161,12 @@ class FramelineVisionModule : Module() {
     }
 
     if (wantPose && (!poseReady || poseProfile != profile)) {
-      poseProfile = profile
-      lastVideoMs = -1L
       val lite = profile.startsWith("lite")
       val file = File(modelsDir, if (lite) LITE_FILENAME else POSE_FILENAME)
-      poseReady = verifiedAsset(context, file, if (lite) LITE_SHA else POSE_SHA,
-        if (allowDownload && !lite) POSE_URLS else emptyList()) && loadPose(file)
-      android.util.Log.i("FrameLineVision", "pose ready=$poseReady")
+      val switched = verifiedAsset(context, file, if (lite) LITE_SHA else POSE_SHA,
+        if (allowDownload && !lite) POSE_URLS else emptyList()) && loadPose(file, profile)
+      if (switched) poseReady = true
+      android.util.Log.i("FrameLineVision", "pose ready=$poseReady profile=$poseProfile")
     }
     if (!trainedChecked) {
       loadTrainedModels(modelsDir)
@@ -173,6 +182,9 @@ class FramelineVisionModule : Module() {
       poseReady -> "场景匹配暂不可用，可手动选模板"
       sceneReady -> "姿势识别暂不可用，仍可手动选模板"
       else -> "姿势识别暂不可用，仍可手动选模板拍照"
+    }
+    if (wantPose && poseReady && poseProfile != profile) {
+      return statusMap("姿态模型切换失败，请切回 $poseProfile") + mapOf("poseReady" to false)
     }
     return statusMap(lastMessage)
   }
@@ -276,12 +288,12 @@ class FramelineVisionModule : Module() {
       val tensorData = clipTensor(bitmap)
       if (frame == null) recycleQuietly(bitmap)
       bitmap = null
-      val inputName = ortSession!!.inputNames.iterator().next()
-      OnnxTensor.createTensor(ortEnv, tensorData, longArrayOf(1, 3, 256, 256)).use { tensor ->
-        ortSession!!.run(mapOf(inputName to tensor)).use { outputs ->
+      // ByteBuffer 重载默认为 INT8，必须使用 FloatBuffer 匹配 pixel_values。
+      OnnxTensor.createTensor(ortEnv, tensorData.asFloatBuffer(), longArrayOf(1, 3, 256, 256)).use { tensor ->
+        ortSession!!.run(mapOf("pixel_values" to tensor), setOf("image_embeds")).use { outputs ->
           val raw = outputs[0].value
           val vector = flattenFloats(raw)
-          if (vector.size != 512) {
+          if (vector.size != 512 || vector.any { !it.isFinite() } || vector.all { kotlin.math.abs(it) < 1e-8f }) {
             sceneFailure("场景匹配暂不可用，可手动选模板")
           } else {
             val normalized = l2Normalize(vector)
@@ -341,27 +353,29 @@ class FramelineVisionModule : Module() {
     poseTowerReady = false
   }
 
-  private fun loadPose(modelFile: File): Boolean {
+  private fun loadPose(modelFile: File, profile: String): Boolean {
     if (!modelFile.exists()) {
       return false
     }
     return try {
-      poseLandmarker?.close()
       val context = appContext.reactContext ?: return false
       val buffer = mapFile(modelFile)
       val baseOptions = BaseOptions.builder().setModelAssetBuffer(buffer).build()
       val options = PoseLandmarker.PoseLandmarkerOptions.builder()
         .setBaseOptions(baseOptions)
-        .setRunningMode(if (poseProfile.endsWith("-video")) RunningMode.VIDEO else RunningMode.IMAGE)
+        .setRunningMode(if (profile.endsWith("-video")) RunningMode.VIDEO else RunningMode.IMAGE)
         .setNumPoses(4)
         .setMinPoseDetectionConfidence(0.35f)
         .setMinPosePresenceConfidence(0.35f)
         .setMinTrackingConfidence(0.35f)
         .build()
+      val previous = poseLandmarker
       poseLandmarker = PoseLandmarker.createFromOptions(context, options)
+      poseProfile = profile
+      lastVideoMs = -1L
+      runCatching { previous?.close() }
       true
     } catch (_: Throwable) {
-      poseLandmarker = null
       false
     }
   }
@@ -581,7 +595,7 @@ class FramelineVisionModule : Module() {
       val buffer = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder())
       buffer.asFloatBuffer().put(values)
       buffer.rewind()
-      OnnxTensor.createTensor(env, buffer, longArrayOf(1, values.size.toLong())).use { tensor ->
+      OnnxTensor.createTensor(env, buffer.asFloatBuffer(), longArrayOf(1, values.size.toLong())).use { tensor ->
         session.run(mapOf(inputName to tensor)).use { outputs ->
           flattenFloats(outputs[0].value).takeIf { it.isNotEmpty() }
         }
@@ -798,18 +812,12 @@ private fun clipTensor(bitmap: Bitmap): ByteBuffer {
     val buffer = ByteBuffer.allocateDirect(1 * 3 * size * size * 4).order(ByteOrder.nativeOrder())
     val floats = buffer.asFloatBuffer()
     val plane = size * size
-    val r = FloatArray(plane)
-    val g = FloatArray(plane)
-    val b = FloatArray(plane)
     for (i in pixels.indices) {
       val color = pixels[i]
-      r[i] = ((color shr 16) and 0xFF) / 255f
-      g[i] = ((color shr 8) and 0xFF) / 255f
-      b[i] = (color and 0xFF) / 255f
+      floats.put(i, ((color shr 16) and 0xFF) / 255f)
+      floats.put(plane + i, ((color shr 8) and 0xFF) / 255f)
+      floats.put(2 * plane + i, (color and 0xFF) / 255f)
     }
-    floats.put(r)
-    floats.put(g)
-    floats.put(b)
     buffer.rewind()
     return buffer
   } finally {

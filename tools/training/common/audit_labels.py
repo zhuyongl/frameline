@@ -25,6 +25,7 @@ def check_labels(root, *, cloud=False, teacher=False, publish=False, aspect_tol=
     require(root in images.parents, "invalid image root")
     paths = set()
     rights, seen, groups, origins, copies = {}, set(), {}, {}, {}
+    sessions = {}
     with (root / "sources.csv").open(encoding="utf-8-sig", newline="") as stream:
         for item in csv.DictReader(stream):
             key = item["source_id"], item["sample_id"]
@@ -42,7 +43,14 @@ def check_labels(root, *, cloud=False, teacher=False, publish=False, aspect_tol=
         seen.add(sid)
         require(split in {"train", "val", "test", "audit", "pool"}, sid)
         require(groups.setdefault(gid, split) == split, f"group leak: {gid}")
-        permission = rights[(row["source_id"], sid)]
+        permission = rights.get((row["source_id"], sid))
+        require(permission is not None, f"permission: {sid}")
+        for source in (row, permission):
+            for field in ("session_id", "duplicate_id", "origin_id"):
+                value = source.get(field)
+                if value:
+                    require(isinstance(value, str) and value.strip() == value, f"invalid {field}: {sid}")
+                    require(sessions.setdefault((field, value), gid) == gid, f"{field} leak: {sid}")
         needed = {"allowed_train" if split in {"train", "pool"} else "allowed_eval"}
         if cloud:
             needed.add("allowed_cloud")

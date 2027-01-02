@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
 import type { TemplateSpec } from '../types';
-import { parseTemplateBundle } from '../storage/parseTemplates';
+import { parseTemplateBundle, SCENE_VERSION } from '../storage/parseTemplates';
 import { serializeTemplateSpec } from './buildTemplate';
 
 export const IMPORTED_PACK_DIRNAME = 'frameline-imported';
@@ -126,6 +126,7 @@ export function commitImported(id: string, write: () => Promise<TemplateSpec>) {
     if (current.some(t => t.id === id)) throw new Error('重复导入');
     try {
       const item = await write();
+      item.importRevision = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       await saveImportedTemplates([...current, item]);
       return item;
     } catch (error) {
@@ -140,10 +141,12 @@ export function commitImported(id: string, write: () => Promise<TemplateSpec>) {
 export function completeEmbedding(source: TemplateSpec, vector: Float32Array) {
   return exclusive(async () => {
     const items = await readIndex();
-    const item = items.find(t => t.id === source.id && t.embeddingPending && t.overlayUri === source.overlayUri
+    const item = items.find(t => t.id === source.id && t.importRevision === source.importRevision
+      && t.embeddingPending && t.overlayUri === source.overlayUri
       && t.overlayWidth === source.overlayWidth && t.overlayHeight === source.overlayHeight);
     if (!item || !importedOverlayFile(source.id).exists) return false;
     item.bgEmbedding = vector;
+    item.embeddingVersion = SCENE_VERSION;
     delete item.embeddingPending;
     await saveImportedTemplates(items);
     return true;

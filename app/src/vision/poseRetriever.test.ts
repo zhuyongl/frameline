@@ -10,7 +10,7 @@ import {
   INITIAL_TEMPLATE_LOCK,
   cycleLockedTemplate,
   lockTemplate,
-  noteSubjectPresence,
+  noteSubjectPresence, needsSceneRanking,
   SCENE_LEAVE_MS,
 } from './templateLock';
 
@@ -43,6 +43,13 @@ describe('IPoseRetriever ranking and lock', () => {
     const ranked = rankTemplatesByScene(templates, query, 3);
     assert.equal(ranked.length, 3);
     assert.equal(new Set(ranked.map((item) => item.template.id)).size, 3);
+  });
+
+  it('re-ranks a temporary fallback when the encoder recovers but preserves explicit choices', () => {
+    const fallback = lockTemplate(INITIAL_TEMPLATE_LOCK, 'one', ['one','two'], 'fallback');
+    assert.equal(needsSceneRanking(fallback), true);
+    assert.equal(needsSceneRanking(cycleLockedTemplate(fallback)), false);
+    assert.equal(needsSceneRanking(lockTemplate(fallback, 'two', [], 'manual')), false);
   });
 
   it('locks a template and cycles through Top-3 without jumping randomly', () => {

@@ -55,20 +55,27 @@ jobs:
           npm ci
           npm run typecheck
           npm test
-          python3 -B -m unittest discover -s scripts -p test_verify_ipa.py
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Cache CocoaPods
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/CocoaPods
-          key: pods-ios-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}
+          key: pods-ios-${{ runner.os }}-${{ hashFiles('app/package-lock.json', 'app/modules/frameline-vision/ios/*.podspec') }}
           restore-keys: |
             pods-ios-${{ runner.os }}-
 
-      - name: Generate iOS project via Expo Prebuild (without Android models)
+      - name: Cache iOS MobileCLIP model
+        uses: actions/cache@v4
+        with:
+          path: app/assets/models/mobileclip_s0_vision.onnx
+          key: ios-scene-model-${{ hashFiles('app/scripts/android-models.json') }}
+
+      - name: Prepare verified MobileCLIP and generate iOS project
         working-directory: app
         run: |
           set -euo pipefail
+          node scripts/fetch-models.mjs --ios
           npx --no-install expo prebuild --platform ios --clean --no-install 2>&1 | tee "$RUNNER_TEMP/frameline-prebuild.log"
 
       - name: Install CocoaPods dependencies
@@ -77,6 +84,7 @@ jobs:
           set -euo pipefail
           pod install --repo-update 2>&1 | tee "$RUNNER_TEMP/frameline-pods.log"
           grep -q 'FramelineVision' Podfile.lock
+          grep -Fq 'onnxruntime-objc (1.24.3)' Podfile.lock
           grep -q 'VisionCameraWorklets' Podfile.lock
 
       - name: Select application scheme and archive without signing

@@ -1,4 +1,4 @@
-const { IOSConfig, withDangerousMod, withXcodeProject } = require('@expo/config-plugins');
+const { withDangerousMod, withPodfile } = require('@expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
@@ -58,20 +58,14 @@ function withFramelineModels(config) {
     },
   ]);
 
-  // iOS 仅挂载可选 Core ML 源文件。作为普通资源复制，Swift 端按原扩展名编译。
-  return withXcodeProject(withAndroid, (cfg) => {
-    const { projectRoot } = cfg.modRequest;
-    const name = 'mobileclip_s0_vision.mlmodel';
-    const source = path.join(projectRoot, 'assets', 'models', name);
-    if (!fs.existsSync(source)) return cfg;
-    const groupName = IOSConfig.XcodeUtils.getProjectName(projectRoot);
-    const bundledName = name + '.bin';
-    fs.copyFileSync(source, path.join(IOSConfig.Paths.getSourceRoot(projectRoot), bundledName));
-    const filepath = groupName + '/' + bundledName;
-    if (!cfg.modResults.hasFile(filepath)) {
-      cfg.modResults = IOSConfig.XcodeUtils.addResourceFileToGroup({
-        filepath, groupName, project: cfg.modResults, isBuildFile: true,
-      });
+  // Swift 静态库需要 Objective-C 依赖的 module map。模型由本地 Pod 复制到主包。
+  return withPodfile(withAndroid, (cfg) => {
+    const podfile = cfg.modResults.contents;
+    if (!podfile.includes("pod 'onnxruntime-objc'")) {
+      const anchor = /^([ \t]*)use_expo_modules!.*$/m;
+      if (!anchor.test(podfile)) throw new Error('未找到 iOS Expo 模块配置');
+      cfg.modResults.contents = podfile.replace(anchor,
+        (line, indent) => line + "\n" + indent + "pod 'onnxruntime-objc', '1.24.3', :modular_headers => true");
     }
     return cfg;
   });

@@ -65,6 +65,27 @@ it('serializes concurrent imports and never resurrects deleted references', asyn
   assert.deepEqual([...files.keys()],[index]);
 });
 
+it('isolates legacy vectors, repairs offline and rejects old results after re-import', async () => {
+  files.clear();
+  const original = await add(9);
+  const vector = new Float32Array(512).fill(.1);
+  await storage.deleteImportedTemplate(original.id);
+  const replacement = await add(9);
+  assert.equal(await storage.completeEmbedding(original, vector), false);
+  assert.equal(await storage.completeEmbedding(replacement, vector), true);
+  const saved = JSON.parse(files.get(index)!);
+  assert.ok(saved[0].embeddingVersion);
+  for (const version of [undefined, 'other-encoder']) {
+    saved[0].embeddingVersion = version;
+    files.set(index, JSON.stringify(saved));
+    const [pending] = await storage.loadImportedTemplates();
+    assert.equal(pending!.bgEmbedding, null);
+    assert.equal(pending!.embeddingPending, true);
+    assert.equal(await storage.completeEmbedding(pending!, vector), true);
+    assert.equal((await storage.loadImportedTemplates())[0]!.bgEmbedding!.length, 512);
+  }
+});
+
 it('recovers the last committed index when switching files is interrupted', async () => {
   files.clear();
   const first = await add(1);

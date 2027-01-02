@@ -16,7 +16,7 @@ def l2_normalize(vector: list[float]) -> list[float]:
     import math
 
     norm = math.sqrt(sum(v * v for v in vector))
-    if norm <= 1e-12:
+    if not math.isfinite(norm) or norm <= 1e-12:
         raise EmbeddingError("MobileCLIP 输出接近零向量，拒绝写入模板包")
     return [v / norm for v in vector]
 
@@ -41,8 +41,13 @@ class MobileClipEncoder:
             providers=["CPUExecutionProvider"],
         )
         inputs = self._session.get_inputs()
-        if not inputs:
-            raise EmbeddingError("MobileCLIP ONNX 没有输入节点")
+        outputs = self._session.get_outputs()
+        if (len(inputs) != 1 or inputs[0].name != CLIP_INPUT_NAME or
+                inputs[0].type != "tensor(float)" or inputs[0].shape[1:] != [3, 256, 256] or
+                len(outputs) != 1 or outputs[0].name != "image_embeds" or
+                outputs[0].type != "tensor(float)" or outputs[0].shape[1:] != [512]):
+            self.close()
+            raise EmbeddingError("MobileCLIP ONNX 输入或输出不符合场景编码协议")
         self._input_name = inputs[0].name
 
     def close(self) -> None:

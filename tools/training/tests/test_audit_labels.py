@@ -33,6 +33,17 @@ def test_holdout_leak(tmp_path, kwargs):
         check_labels(tmp_path)
 
 
+@pytest.mark.parametrize("field", ["session_id", "duplicate_id", "origin_id"])
+def test_related_photos_cannot_cross_groups(tmp_path, field):
+    dataset(tmp_path)
+    path = tmp_path / "labels.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0][field] = rows[-1][field] = "same-shoot"
+    path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    with pytest.raises(ValueError, match="leak"):
+        check_labels(tmp_path)
+
+
 def test_requires_permission_and_complete_inventory(tmp_path):
     dataset(tmp_path)
     assert check_labels(tmp_path) == (3, 3)

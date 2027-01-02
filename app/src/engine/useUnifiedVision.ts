@@ -134,7 +134,7 @@ export function useUnifiedVision({
   enabled,
   revision, group, retry, profile, capturing,
   paused = false,
-  takeSample,
+  takeSample, cancelSample,
   horizonFeed,
   cameraReady,
   resolvedScene,
@@ -150,6 +150,7 @@ export function useUnifiedVision({
   paused?: boolean;
   horizonFeed: HorizonFeed;
   takeSample: () => Promise<Image>;
+  cancelSample: () => void;
   cameraReady: boolean;
   resolvedScene: ResolvedScene;
   wantPose: boolean;
@@ -290,16 +291,32 @@ export function useUnifiedVision({
       inFlightRef.current = true;
       try {
         // 先拿到第一轮姿态观测，再为自动推荐加载场景模型。
-        if (Date.now() >= nextPressure) {
+        if (Date.now() >= nextPressure || load.tier === 3) {
           pressure = await readPressure();
           if (stale()) return;
           load = pressureStep(load, pressure);
           nextPressure = Date.now() + 2000;
         }
         const work = workload(group, load.tier);
+        if (!work.frames) {
+          embeddingRef.current = null;
+          if (pressure === 'memory' && caps.checked) {
+            capabilities.current = emptyCapabilities();
+            await releaseNativeVision();
+            if (stale()) return;
+          }
+          const diagnostics = { ...IDLE_DIAGNOSTICS, group, pressure, load: LOAD_LABELS[load.tier],
+            sampleIntervalMs: work.minInterval };
+          const released = !capabilities.current.checked;
+          setState(current => ({ ...current, ...(released ? IDLE_UNIFIED : {}), diagnostics, sampleHz: 0, validPoseAt: null,
+            keypoints: null, poses: [], sceneReady: false, sceneEmbedding: null, trainedCompositionScore: null }));
+          return;
+        }
+        if (!work.scene) embeddingRef.current = null;
         const canPose = work.pose && wantPoseRef.current && Date.now() >= poseRetry;
         const canScene = work.scene && Date.now() >= sceneRetry;
-        const recommend = !capturingRef.current && canScene && wantSceneRef.current && (lastPoseAtRef.current > 0 || !caps.poseReady && caps.poseChecked);
+        const recommend = !capturingRef.current && canScene && wantSceneRef.current &&
+          (freshPose(true, lastPoseAtRef.current, Date.now()) && !failures || !caps.poseReady && caps.poseChecked);
         const need = neededModels(caps, canPose, recommend, canScene && wantScoreRef.current);
         if (need.prepare && work.pose && (need.pose || need.scene || canScene && wantScoreRef.current)) {
           sceneTask = need.scene;
@@ -345,7 +362,7 @@ export function useUnifiedVision({
         const startedAt = Date.now();
         const sampleStart = performance.now();
         snapshot = await takeSample();
-        if (stale()) return;
+        if (stale() || capturingRef.current) return;
         stage = 'analysis';
         sceneTask = plan.runScene || plan.runCompositionScore;
         const result = work.brightness ? await analyzeLiveFrame(snapshot, plan, stale, work.edge)
@@ -398,7 +415,10 @@ export function useUnifiedVision({
         }
         const end = performance.now();
         const elapsed = end - sampleStart;
-        samplingRef.current = adaptSamplingInterval(samplingRef.current, elapsed);
+        // 低频场景编码的耗时计入过载保护，不永久拉长姿态采样周期。
+        samplingRef.current = sceneTask
+          ? { ...samplingRef.current, processedFrames: samplingRef.current.processedFrames + 1 }
+          : adaptSamplingInterval(samplingRef.current, elapsed);
         if (plan.runPose) failures = poseOk ? 0 : failures + 1;
         else if (!wantPoseRef.current) failures = 0;
         if (plan.runPose) poseRetry = moduleRetryAt(failures, Date.now());
@@ -426,7 +446,7 @@ export function useUnifiedVision({
         diagnostics.load = LOAD_LABELS[load.tier];
         diagnostics.pressure = pressure;
         diagnostics.latencySamples = latencies.length;
-        const embedding = work.scene ? embeddingRef.current : null;
+        const embedding = canScene && wantSceneRef.current ? embeddingRef.current : null;
         const measuredHz = sampleHz;
         const consecutiveFailures = failures;
         const sceneReady = canScene && caps.sceneReady && sceneFailures < 3;
@@ -452,7 +472,8 @@ export function useUnifiedVision({
           sceneRetry = moduleRetryAt(++sceneFailures, Date.now());
           embeddingRef.current = null;
           lastSceneAtRef.current = Date.now();
-          setState(current => ({ ...current, sceneEmbedding: null, sceneReady: sceneFailures < 3, trainedCompositionScore: null }));
+          const sceneReady = caps.sceneReady && sceneFailures < 3;
+          setState(current => ({ ...current, sceneEmbedding: null, sceneReady, trainedCompositionScore: null }));
           return;
         }
         frameFailures++;
@@ -479,9 +500,10 @@ export function useUnifiedVision({
     scheduleNext(350);
     return () => {
       cancelled = true;
+      cancelSample();
       if (timer) clearTimeout(timer);
     };
-  }, [cameraReady, takeSample, enabled, paused, revision, horizonFeed, group, retry, profile]);
+  }, [cameraReady, takeSample, cancelSample, enabled, paused, revision, horizonFeed, group, retry, profile]);
 
   return state;
 }

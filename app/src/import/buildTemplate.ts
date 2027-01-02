@@ -1,4 +1,5 @@
 import type { PoseKeypoint, TemplateSpec } from '../types';
+import { SCENE_VERSION } from '../storage/parseTemplates';
 import { contourFromKeypoints, inferFraming, inferPosture, poseIsPlausible } from './geometry';
 
 export interface ImportDraft {
@@ -41,7 +42,7 @@ export function buildPortraitTemplate(input: {
     ...(input.overlayWidth ? { overlayWidth: input.overlayWidth } : {}),
     ...(input.overlayHeight ? { overlayHeight: input.overlayHeight } : {}),
     bgEmbedding: input.embedding,
-    ...(input.embedding ? {} : { embeddingPending: true }),
+    ...(input.embedding ? { embeddingVersion: SCENE_VERSION } : { embeddingPending: true }),
     framingSpec,
     poseSpec: {
       keypoints: input.keypoints,
@@ -73,7 +74,7 @@ export function buildLandscapeTemplate(input: {
     ...(input.overlayWidth ? { overlayWidth: input.overlayWidth } : {}),
     ...(input.overlayHeight ? { overlayHeight: input.overlayHeight } : {}),
     bgEmbedding: input.embedding,
-    ...(input.embedding ? {} : { embeddingPending: true }),
+    ...(input.embedding ? { embeddingVersion: SCENE_VERSION } : { embeddingPending: true }),
     framingSpec,
     poseSpec: null,
   };
@@ -82,6 +83,8 @@ export function buildLandscapeTemplate(input: {
 export function serializeTemplateSpec(template: TemplateSpec): Record<string, unknown> {
   return {
     id: template.id,
+    importRevision: template.importRevision,
+    embeddingVersion: template.embeddingVersion,
     source: template.source,
     mode: template.mode,
     framing: template.framing,

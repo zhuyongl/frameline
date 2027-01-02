@@ -2,7 +2,7 @@
 /** 基础模型只在校验通过后替换本地副本，缓存与网络下载共用同一份清单。 */
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
@@ -51,4 +51,14 @@ async function ensureModel({ name, urls, sha256 }) {
 }
 
 await mkdir(out, { recursive: true });
-for (const model of models) await ensureModel(model);
+if (process.argv.includes('--ios')) {
+  const scene = models.find(m => m.name === 'mobileclip_s0_vision.onnx');
+  await ensureModel(scene);
+  const dir = fileURLToPath(new URL('../modules/frameline-vision/ios/Resources/', import.meta.url));
+  await mkdir(dir, { recursive: true });
+  const target = join(dir, scene.name);
+  await copyFile(join(out, scene.name), target);
+  if (!await matches(target, scene.sha256)) throw new Error('iOS 场景模型复制失败');
+} else {
+  for (const model of models) await ensureModel(model);
+}

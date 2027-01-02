@@ -49,6 +49,18 @@ describe('multi-person pose selection', () => {
     });
     assert.equal(next.keypoints, movedRight);
   });
+  it('requires a new selection after an ambiguous tap or a backward clock jump', () => {
+    const tap = { x: .5, y: .5 };
+    const first = personAt(.49, .5, .5);
+    const second = personAt(.51, .5, .5);
+    const ambiguous = selectPose({ poses: [first, second], tap, previous: null, tapChanged: true, now: 10 });
+    assert.equal(ambiguous.status, 'reselect');
+    assert.equal(ambiguous.keypoints, null);
+    const selected = selectPose({ poses: [first], tap, previous: ambiguous.track, tapChanged: true, now: 20 });
+    assert.equal(selected.status, 'locked');
+    assert.equal(selectPose({ poses: [first], tap, previous: selected.track, tapChanged: false, now: 9 }).status, 'reselect');
+  });
+
   it('never substitutes a distant passerby or reuses an expired track', () => {
     const tap = { x: 0.25, y: 0.5 };
     const person = personAt(tap.x, tap.y, 0.6);

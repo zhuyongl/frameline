@@ -111,6 +111,7 @@ export async function prepareRealtime(pose: boolean, scene: boolean, profile: Po
     if (profile !== 'full' && nativeModule.prepareProfile) return nativeModule.prepareProfile(pose, scene, profile);
     return nativeModule.prepareRealtime(pose, scene);
   }
+  if (nativeModule?.prepareRealtime) return nativeModule.prepareRealtime(pose, scene);
   const ready = await prepareNativeVision();
   return { ...ready, compositionReady: false, poseTowerReady: false };
 }

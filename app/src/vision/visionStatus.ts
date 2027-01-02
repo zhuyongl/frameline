@@ -25,7 +25,7 @@ export interface VisionStatusSummary {
 export function describeVisionStatus(input: VisionStatusInput): VisionStatusSummary {
   const isIos = input.platform === 'ios';
   const poseEngineName = isIos ? 'Apple Vision' : 'MediaPipe';
-  const sceneEngineName = isIos ? 'Core ML (MobileCLIP)' : 'MobileCLIP (ONNX)';
+  const sceneEngineName = 'MobileCLIP (ONNX)';
 
   if (!input.engineEnabled) {
     return {
@@ -44,9 +44,7 @@ export function describeVisionStatus(input: VisionStatusInput): VisionStatusSumm
       sceneEngineName,
       sceneStatusText: input.sceneReady
         ? '已降级（实时分析异常，可正常拍照）'
-        : isIos
-          ? '未内置（支持手动选模板）'
-          : '暂不可用（使用内置顺序推荐）',
+        : '暂不可用（支持手动选模板）',
       summaryState: 'degraded',
     };
   }
@@ -65,7 +63,7 @@ export function describeVisionStatus(input: VisionStatusInput): VisionStatusSumm
     ? input.paused
       ? '已就绪（当前已暂停采样）'
       : '已就绪'
-    : !isIos && input.poseChecked === false
+    : input.poseChecked === false
       ? '按需加载（尚未使用）'
       : '暂不可用（使用手动点选兜底）';
 
@@ -73,11 +71,9 @@ export function describeVisionStatus(input: VisionStatusInput): VisionStatusSumm
     ? input.paused
       ? '已就绪（当前已暂停采样）'
       : '已就绪'
-    : isIos
-      ? '未内置（支持手动选模板）'
-      : input.sceneChecked === false
-        ? '按需加载（尚未使用）'
-        : '暂不可用（使用内置顺序推荐）';
+    : input.sceneChecked === false
+      ? '按需加载（尚未使用）'
+      : '暂不可用（支持手动选模板）';
 
   return {
     poseEngineName,

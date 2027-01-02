@@ -66,6 +66,9 @@ export interface PoseSpec {
  * 离线模板与手机导入记录的字段差异见 docs/ARCHITECTURE.md#storage。
  */
 export interface TemplateSpec {
+  /** 私人副本版本，用于拒绝旧任务回写同名的新副本。 */
+  importRevision?: string;
+  embeddingVersion?: string;
   id: string;
   source: TemplateSource;
   mode: CaptureMode;

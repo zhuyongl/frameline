@@ -1,4 +1,4 @@
-export type TemplateLockSource = 'auto' | 'manual' | 'cycle';
+export type TemplateLockSource = 'auto' | 'manual' | 'cycle' | 'fallback';
 
 export interface TemplateLockState {
   lockedTemplateId: string | null;
@@ -28,6 +28,11 @@ export function lockTemplate(
     source,
     missingSince: null,
   };
+}
+
+/** 恢复真实检索时只替换自动兜底，保留手选和换一个的结果。 */
+export function needsSceneRanking(state: TemplateLockState): boolean {
+  return !state.lockedTemplateId || state.source === 'fallback';
 }
 
 export function unlockTemplate(): TemplateLockState {

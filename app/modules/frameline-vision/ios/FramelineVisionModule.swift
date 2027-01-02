@@ -1,4 +1,5 @@
-import CoreML
+import CryptoKit
+import onnxruntime_objc
 import ExpoModulesCore
 import Foundation
 import ImageIO
@@ -7,10 +8,12 @@ import Vision
 
 public class FramelineVisionModule: Module {
   private let lock = NSLock()
+  private let sceneLoadLock = NSLock()
+  private var generation: UInt64 = 0
   private var poseReady = false
   private var sceneReady = false
   private var lastMessage = "尚未准备姿势识别"
-  private var sceneModel: MLModel?
+  private var sceneModel: SceneEncoder?
   private var inferenceBusy = false
 
   public func definition() -> ModuleDefinition {
@@ -27,7 +30,8 @@ public class FramelineVisionModule: Module {
 
     AsyncFunction("clearModelCache") { () -> Bool in
       self.releaseInternal()
-      let cached = modelsDirectory().appendingPathComponent(CLIP_COREML_FILENAME)
+      guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return false }
+      let cached = base.appendingPathComponent("frameline-models/mobileclip_s0_vision.mlmodel")
       guard FileManager.default.fileExists(atPath: cached.path) else { return true }
       do { try FileManager.default.removeItem(at: cached); return true }
       catch { return false }
@@ -35,6 +39,10 @@ public class FramelineVisionModule: Module {
 
     AsyncFunction("prepare") { () -> [String: Any] in
       return self.prepareInternal()
+    }
+
+    AsyncFunction("prepareRealtime") { (pose: Bool, scene: Bool) -> [String: Any] in
+      return self.prepareInternal(pose: pose, scene: scene)
     }
 
     AsyncFunction("detectPose") { (imagePath: String) -> [String: Any] in
@@ -79,25 +87,27 @@ public class FramelineVisionModule: Module {
     }
   }
 
-  private func prepareInternal() -> [String: Any] {
+  private func prepareInternal(pose: Bool = true, scene: Bool = true) -> [String: Any] {
     lock.lock()
-    defer { lock.unlock() }
-
-    let modelsDir = modelsDirectory()
-    try? FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
-
-    copyBundleModelIfPresent(CLIP_COREML_FILENAME, to: modelsDir.appendingPathComponent(CLIP_COREML_FILENAME))
-
-    let clipCoreML = modelsDir.appendingPathComponent(CLIP_COREML_FILENAME)
-
-    if !fileReady(clipCoreML) {
-      lastMessage = "正在准备场景匹配…"
-      downloadFirst(CLIP_COREML_URLS, to: clipCoreML)
+    if pose { poseReady = true }
+    let requestedGeneration = generation
+    if scene && !sceneReady {
+      // 计算摘要和创建 ORT 会话时不占用姿态锁。并发准备复用同一实例。
+      lock.unlock()
+      sceneLoadLock.lock()
+      lock.lock()
+      if requestedGeneration == generation && !sceneReady {
+        lock.unlock()
+        let candidate = try? SceneEncoder()
+        lock.lock()
+        if requestedGeneration == generation {
+          sceneModel = candidate
+          sceneReady = candidate != nil
+        }
+      }
+      sceneLoadLock.unlock()
     }
-
-    // Apple Vision 自带人体姿态，不依赖 MediaPipe 权重，也不下载 Android 版 ONNX。
-    poseReady = true
-    if !sceneReady { sceneReady = loadSceneModel(clipCoreML) }
+    defer { lock.unlock() }
     lastMessage = {
       if poseReady && sceneReady {
         return "姿势识别已就绪"
@@ -109,6 +119,8 @@ public class FramelineVisionModule: Module {
     }()
 
     return [
+      "compositionReady": false,
+      "poseTowerReady": false,
       "poseReady": poseReady,
       "sceneReady": sceneReady,
       "message": lastMessage,
@@ -122,14 +134,12 @@ public class FramelineVisionModule: Module {
       lock.unlock()
       return poseFailure("识别正忙，已跳过这一帧")
     }
-    if ready {
-      inferenceBusy = true
-    }
+    inferenceBusy = ready
     lock.unlock()
 
     defer {
       lock.lock()
-      inferenceBusy = false
+      if ready { inferenceBusy = false }
       lock.unlock()
     }
 
@@ -177,14 +187,12 @@ public class FramelineVisionModule: Module {
       lock.unlock()
       return sceneFailure("识别正忙，已跳过这一帧")
     }
-    if ready {
-      inferenceBusy = true
-    }
+    inferenceBusy = ready
     lock.unlock()
 
     defer {
       lock.lock()
-      inferenceBusy = false
+      if ready { inferenceBusy = false }
       lock.unlock()
     }
 
@@ -194,26 +202,8 @@ public class FramelineVisionModule: Module {
     guard let image = loadUprightImage(imagePath) else {
       return sceneFailure("这一帧看不清，请再对准一些")
     }
-    guard let tensor = clipTensor(image) else {
-      return sceneFailure("这一帧看不清，请再对准一些")
-    }
-
     do {
-      let inputName = model.modelDescription.inputDescriptionsByName.keys.first ?? "pixel_values"
-      let provider = try MLDictionaryFeatureProvider(dictionary: [inputName: tensor])
-      let output = try model.prediction(from: provider)
-      guard let outputName = output.featureNames.first,
-            let array = output.featureValue(for: outputName)?.multiArrayValue else {
-        return sceneFailure("场景匹配暂不可用，可手动选模板")
-      }
-      var vector = [Float](repeating: 0, count: array.count)
-      for index in 0..<array.count {
-        vector[index] = array[index].floatValue
-      }
-      if vector.count != 512 {
-        return sceneFailure("场景匹配暂不可用，可手动选模板")
-      }
-      let normalized = l2Normalize(vector)
+      let normalized = try model.encode(image)
       return [
         "ok": true,
         "embedding": normalized.map { Double($0) },
@@ -225,8 +215,8 @@ public class FramelineVisionModule: Module {
   }
 
   private func cleanupSnapshotInternal(_ imagePath: String) -> Bool {
-    let clean = imagePath.replacingOccurrences(of: "file://", with: "")
-    let url = URL(fileURLWithPath: clean)
+    let file = imagePath.hasPrefix("file://") ? URL(string: imagePath) : URL(fileURLWithPath: imagePath)
+    guard let url = file, url.isFileURL else { return false }
     if !FileManager.default.fileExists(atPath: url.path) {
       return true
     }
@@ -240,36 +230,14 @@ public class FramelineVisionModule: Module {
 
   private func releaseInternal() {
     lock.lock()
+    generation &+= 1
     sceneModel = nil
     poseReady = false
     sceneReady = false
-    inferenceBusy = false
+    // 在途调用持有自己的模型引用，只有它能解除忙碌标志。
     lock.unlock()
   }
-
-  private func loadSceneModel(_ modelFile: URL) -> Bool {
-    sceneModel = nil
-    guard fileReady(modelFile) else {
-      return false
-    }
-    do {
-      let compiled: URL
-      if modelFile.pathExtension == "mlmodelc" {
-        compiled = modelFile
-      } else {
-        compiled = try MLModel.compileModel(at: modelFile)
-      }
-      sceneModel = try MLModel(contentsOf: compiled)
-      return sceneModel != nil
-    } catch {
-      sceneModel = nil
-      return false
-    }
-  }
 }
-
-private let CLIP_COREML_FILENAME = "mobileclip_s0_vision.mlmodel"
-private let CLIP_COREML_URLS: [String] = []
 
 private func poseFailure(_ message: String) -> [String: Any] {
   return [
@@ -288,73 +256,20 @@ private func sceneFailure(_ message: String) -> [String: Any] {
   ]
 }
 
-private func modelsDirectory() -> URL {
-  let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-    ?? FileManager.default.temporaryDirectory
-  return base.appendingPathComponent("frameline-models", isDirectory: true)
-}
-
-private func fileReady(_ url: URL) -> Bool {
-  guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-        let size = attrs[.size] as? NSNumber else {
-    return false
-  }
-  return size.int64Value > 1_000_000
-}
-
-private func copyBundleModelIfPresent(_ name: String, to dest: URL) {
-  if fileReady(dest) {
-    return
-  }
-  let candidates = [
-    Bundle.main.url(forResource: name, withExtension: "bin"),
-    Bundle.main.url(forResource: name, withExtension: nil),
-    Bundle.main.url(forResource: (name as NSString).deletingPathExtension, withExtension: (name as NSString).pathExtension),
-    Bundle.main.bundleURL.appendingPathComponent("frameline-models").appendingPathComponent(name),
-  ]
-  for candidate in candidates {
-    guard let source = candidate, FileManager.default.fileExists(atPath: source.path) else {
-      continue
-    }
-    try? FileManager.default.copyItem(at: source, to: dest)
-    if fileReady(dest) {
-      return
-    }
-  }
-}
-
-private func downloadFirst(_ urls: [String], to dest: URL) {
-  if urls.isEmpty {
-    return
-  }
-  let tmp = dest.appendingPathExtension("part")
-  for urlString in urls {
-    guard let url = URL(string: urlString) else {
-      continue
-    }
-    do {
-      let data = try Data(contentsOf: url)
-      if data.count > 1_000_000 {
-        try data.write(to: tmp, options: .atomic)
-        if FileManager.default.fileExists(atPath: dest.path) {
-          try FileManager.default.removeItem(at: dest)
-        }
-        try FileManager.default.moveItem(at: tmp, to: dest)
-        return
-      }
-    } catch {
-      try? FileManager.default.removeItem(at: tmp)
-    }
-  }
-}
-
 private func loadUprightImage(_ path: String) -> UIImage? {
-  let clean = path.replacingOccurrences(of: "file://", with: "")
-  guard let image = UIImage(contentsOfFile: clean) else {
-    return nil
-  }
-  let upright = image.normalizedUp()
-  return upright.downscaled(maxSide: 720)
+  let url = path.hasPrefix("file://") ? URL(string: path) : URL(fileURLWithPath: path)
+  guard let url, url.isFileURL,
+        let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+  else { return nil }
+  // 解码时缩小并按 EXIF 旋正，避免先分配一张全分辨率的私人照片。
+  let options: [CFString: Any] = [
+    kCGImageSourceCreateThumbnailFromImageAlways: true,
+    kCGImageSourceCreateThumbnailWithTransform: true,
+    kCGImageSourceThumbnailMaxPixelSize: 720,
+    kCGImageSourceShouldCacheImmediately: true
+  ]
+  guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+  return UIImage(cgImage: cg)
 }
 
 private func mapVisionPoseToMediaPipe(_ observation: VNHumanBodyPoseObservation) -> [[String: Double]] {
@@ -446,108 +361,65 @@ private func mapVisionPoseToMediaPipe(_ observation: VNHumanBodyPoseObservation)
   ]
 }
 
-private func clipTensor(_ image: UIImage) -> MLMultiArray? {
-  let size = 256
-  guard let scaled = image.clipCenterCrop(size: size),
-        let cgImage = scaled.cgImage else {
-    return nil
-  }
-  guard let array = try? MLMultiArray(shape: [1, 3, NSNumber(value: size), NSNumber(value: size)], dataType: .float32) else {
-    return nil
+private enum SceneError: Error { case invalidModel, invalidImage, invalidVector }
+
+private final class SceneEncoder {
+  private let environment: ORTEnv
+  private let session: ORTSession
+
+  init() throws {
+    guard let url = Bundle.main.url(forResource: "mobileclip_s0_vision", withExtension: "onnx")
+    else { throw SceneError.invalidModel }
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    var digest = SHA256()
+    while let block = try file.read(upToCount: 262144), !block.isEmpty { digest.update(data: block) }
+    guard digest.finalize().map({ String(format: "%02x", $0) }).joined() ==
+      "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
+    else { throw SceneError.invalidModel }
+
+    let env = try ORTEnv(loggingLevel: .warning)
+    let options = try ORTSessionOptions()
+    try options.setIntraOpNumThreads(2)
+    environment = env
+    session = try ORTSession(env: env, modelPath: url.path, sessionOptions: options)
+    guard try session.inputNames() == ["pixel_values"],
+          try session.outputNames() == ["image_embeds"] else { throw SceneError.invalidModel }
   }
 
-  let width = cgImage.width
-  let height = cgImage.height
-  let bytesPerPixel = 4
-  let bytesPerRow = bytesPerPixel * width
-  var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
-  guard let context = CGContext(
-    data: &pixels,
-    width: width,
-    height: height,
-    bitsPerComponent: 8,
-    bytesPerRow: bytesPerRow,
-    space: CGColorSpaceCreateDeviceRGB(),
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-  ) else {
-    return nil
-  }
-  context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-  let plane = size * size
-  for y in 0..<size {
-    for x in 0..<size {
-      let offset = y * bytesPerRow + x * bytesPerPixel
-      let index = y * size + x
-      array[index] = NSNumber(value: Float(pixels[offset]) / 255)
-      array[plane + index] = NSNumber(value: Float(pixels[offset + 1]) / 255)
-      array[plane * 2 + index] = NSNumber(value: Float(pixels[offset + 2]) / 255)
+  func encode(_ image: UIImage) throws -> [Float] {
+    let size = 256, plane = size * size
+    guard let cg = image.cgImage,
+          cg.width > 0, cg.height > 0,
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+            bytesPerRow: size * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+              CGBitmapInfo.byteOrder32Big.rawValue),
+          let bytes = context.data,
+          let input = NSMutableData(length: 3 * plane * MemoryLayout<Float>.size)
+    else { throw SceneError.invalidImage }
+    // 与 Android 同步短边缩放、整像素居中裁剪及 RGB CHW / 255。
+    let scale = Double(size) / Double(min(cg.width, cg.height))
+    let w = max(size, Int((Double(cg.width) * scale).rounded()))
+    let h = max(size, Int((Double(cg.height) * scale).rounded()))
+    let left = max(0, (w - size) / 2), top = max(0, (h - size) / 2)
+    context.interpolationQuality = .low
+    context.draw(cg, in: CGRect(x: -left, y: size - h + top, width: w, height: h))
+    let pixels = bytes.assumingMemoryBound(to: UInt8.self)
+    let floats = input.mutableBytes.bindMemory(to: Float.self, capacity: 3 * plane)
+    for i in 0..<plane {
+      for channel in 0..<3 { floats[channel * plane + i] = Float(pixels[i * 4 + channel]) / 255 }
     }
-  }
-  return array
-}
-
-private func l2Normalize(_ vector: [Float]) -> [Float] {
-  var sum: Float = 0
-  for value in vector {
-    sum += value * value
-  }
-  let norm = sqrt(sum)
-  if norm <= 1e-12 {
-    return vector
-  }
-  return vector.map { $0 / norm }
-}
-
-private extension UIImage {
-  func normalizedUp() -> UIImage {
-    if imageOrientation == .up {
-      return self
-    }
-    let format = UIGraphicsImageRendererFormat.default()
-    format.scale = 1
-    let renderer = UIGraphicsImageRenderer(size: size, format: format)
-    return renderer.image { _ in
-      draw(in: CGRect(origin: .zero, size: size))
-    }
-  }
-
-  func downscaled(maxSide: CGFloat) -> UIImage {
-    let longest = max(size.width, size.height)
-    if longest <= maxSide {
-      return self
-    }
-    let scale = maxSide / longest
-    let nextSize = CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
-    let format = UIGraphicsImageRendererFormat.default()
-    format.scale = 1
-    let renderer = UIGraphicsImageRenderer(size: nextSize, format: format)
-    return renderer.image { _ in
-      draw(in: CGRect(origin: .zero, size: nextSize))
-    }
-  }
-
-  func clipCenterCrop(size: Int) -> UIImage? {
-    let shortSide = min(self.size.width, self.size.height)
-    if shortSide <= 0 {
-      return nil
-    }
-    let scale = CGFloat(size) / shortSide
-    let resized = CGSize(width: max(CGFloat(size), self.size.width * scale), height: max(CGFloat(size), self.size.height * scale))
-    let format = UIGraphicsImageRendererFormat.default()
-    format.scale = 1
-    let renderer = UIGraphicsImageRenderer(size: resized, format: format)
-    let scaled = renderer.image { _ in
-      draw(in: CGRect(origin: .zero, size: resized))
-    }
-    let origin = CGPoint(
-      x: max(0, (resized.width - CGFloat(size)) / 2),
-      y: max(0, (resized.height - CGFloat(size)) / 2)
-    )
-    let crop = CGRect(origin: origin, size: CGSize(width: size, height: size))
-    guard let cgImage = scaled.cgImage?.cropping(to: crop) else {
-      return nil
-    }
-    return UIImage(cgImage: cgImage)
+    let tensor = try ORTValue(tensorData: input, elementType: .float, shape: [1, 3, 256, 256])
+    let outputs = try session.run(withInputs: ["pixel_values": tensor],
+                                  outputNames: ["image_embeds"], runOptions: nil)
+    guard let output = outputs["image_embeds"] else { throw SceneError.invalidVector }
+    let data = try output.tensorData()
+    guard data.length == 512 * MemoryLayout<Float>.size else { throw SceneError.invalidVector }
+    var vector = [Float](repeating: 0, count: 512)
+    vector.withUnsafeMutableBytes { data.getBytes($0.baseAddress!, length: $0.count) }
+    let norm = sqrt(vector.reduce(Float(0)) { $0 + $1 * $1 })
+    guard norm.isFinite, norm > 1e-12 else { throw SceneError.invalidVector }
+    return vector.map { $0 / norm }
   }
 }

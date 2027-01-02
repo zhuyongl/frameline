@@ -347,7 +347,7 @@ export function CameraScreen() {
   queueRecordsRef.current = queueRecords;
 
   const previewAspect = previewAspectValue(aspectRatio, isLandscape);
-  const { frameOutput, takeSample } = useFrameSource(cameraRef, previewAspect);
+  const { frameOutput, takeSample, cancelSample } = useFrameSource(cameraRef, previewAspect);
   const [disableFrameOutput, setDisableFrameOutput] = useState(false);
   const visionEngineEnabled = hasPermission && appActive && guideVisibility !== 'hidden' && !importOpen;
   const cameraOutputs = useMemo(() => group !== 'A' && group !== 'B' && frameOutput && !disableFrameOutput
@@ -364,7 +364,7 @@ export function CameraScreen() {
     revision: JSON.stringify([intent, aspectRatio, isLandscape, nativeZoom, referenceOverlay?.templateId,
       manualPortraitTemplateId, flippedHorizontal, lockedSubject?.x, lockedSubject?.y, lockedSubject?.selection]),
     paused: visionSamplingPaused,
-    takeSample,
+    takeSample, cancelSample,
     cameraReady,
     resolvedScene,
     wantPose:

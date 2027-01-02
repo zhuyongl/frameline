@@ -6,7 +6,7 @@ export type Group = typeof GROUPS[number];
 export const GROUP_LABELS = ['仅相机', '辅助绘制', '取帧释放', '亮度预处理', '姿态', '场景检索', '完整拍摄'];
 export function workload(group: Group, tier: LoadTier) {
   return {
-    guides: group !== 'A', frames: group >= 'C', brightness: group >= 'D',
+    guides: group !== 'A', frames: group >= 'C' && tier < 3, brightness: group >= 'D' && tier < 3,
     pose: group >= 'E' && tier < 3, scene: group >= 'F' && tier === 0,
     minInterval: tier === 3 ? 2000 : tier === 2 ? 900 : 0,
     edge: tier >= 2 ? 320 : 480,
@@ -21,6 +21,11 @@ export function pressureStep(state: LoadState, pressure: Pressure, p95?: number)
   if (pressure === 'hot' || pressure === 'memory') return { tier: 3, costly: 0, healthy: 0 };
   const floor = pressure === 'warm' ? 1 : 0;
   if (state.tier < floor) return { tier: 1, costly: 0, healthy: 0 };
+  // 资源保护时不取帧。连续三次收到明确的降温信号才恢复低频分析。
+  if (state.tier === 3) {
+    const healthy = pressure === 'unknown' ? 0 : state.healthy + 1;
+    return healthy >= 3 ? { tier: 2, costly: 0, healthy: 0 } : { ...state, healthy };
+  }
   if (p95 == null) return state;
   const costly = p95 > 280 ? state.costly + 1 : 0;
   const healthy = p95 < 160 ? state.healthy + 1 : 0;

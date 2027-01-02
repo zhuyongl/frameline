@@ -1,16 +1,16 @@
-# 定格线模型手册 · v1.0 预训练接入与 v1.5 自训练升级
+# 定格线模型手册 · v1.0 端侧场景补齐与 v1.5 自训练升级
 
-> **v1.0** 先按[Phase 2](ROADMAP.md#stage-2)解决当前预览、性能和稳定性问题，再按[Phase 4.0～4.5](ROADMAP.md#stage-4)评估预训练构图模型。[平台选择](#platform)、[候选复现](#pretrained)与[导出验收](#export)服务于选型。Phase 5 固定协议和基线，Phase 6 以双端实拍决定发布能力。v1.0 没有自训练前置条件。
+> **v1.0** 先按[Phase 2](ROADMAP.md#stage-2)解决当前预览、性能和稳定性问题，再按 [Phase 3.5](#mobileclip) 验证 iOS MobileCLIP-S0 离线场景匹配。v1.0 构图固定采用几何规则和手动参考，已取消 CACNet / GAIC 端侧接入。Phase 5 固定换模协议与验收基线，Phase 6 以双端实拍决定发布能力。v1.0 没有自训练前置条件。
 >
-> **v1.5** 进入[Phase 7～12](#upgrade)，训练构图与姿势推荐模型，沿用成熟的人体关键点能力。先做无教师对照，再决定是否蒸馏。旧 [Colab A/B 实操](#colab)可用于验证数据、训练和导出流程，不能直接交付空间构图建议。
+> **v1.5** 进入[Phase 7～12](#upgrade)，直接训练轻量的自研构图（[路线 D](#route-d)）与姿势推荐模型，沿用成熟的人体关键点能力。先做无教师对照，再决定是否蒸馏。旧 [Colab A/B 实操](#colab)可用于验证数据、训练和导出流程，不能直接交付空间构图建议。
 >
-> Phase 0 在 `5d14bfb` 基础上更新了分组和评估入口。仓库现有 [A/B 训练、导出脚本与笔记本](../tools/training/README.md)；尚无 CACNet/GAIC 适配器、`tools/training/route_d/` 或通过验收的空间构图权重。[离线裁决代码](../app/src/vision/framingEvaluation.ts)提供接口和几何校验，未向预览注入自动裁剪建议。阶段范围以[开发与验收计划](ROADMAP.md#roadmap)与[技术设计](ARCHITECTURE.md#analyzer)为准。
+> Phase 0 在 `5d14bfb` 基础上更新了分组和评估入口。仓库现有 [A/B 训练、导出脚本与笔记本](../tools/training/README.md)；尚无 `tools/training/route_d/` 或通过验收的自研构图权重。[离线裁决代码](../app/src/vision/framingEvaluation.ts)已冻结接口与几何校验，供 v1.5 路线 D 直接复用。阶段范围以[开发与验收计划](ROADMAP.md#roadmap)与[技术设计](ARCHITECTURE.md#analyzer)为准。
 
-[预训练选型图](#selection) · [Colab 实操](#colab) · [ONNX 验证图](#export-flow) · [自训练迭代图](#training) · [路线 D 架构图](#route-d) · [数据划分图](#dataset-split) · [标注](#labels) · [学生模型](#student) · [蒸馏对照图](#kd-groups) · [上线与回退](#evaluation)
+[iOS 场景检索](#mobileclip) · [v1.0 构图取舍](#selection) · [Colab 实操](#colab) · [ONNX 验证图](#export-flow) · [自训练迭代图](#training) · [路线 D 架构图](#route-d) · [数据划分图](#dataset-split) · [标注](#labels) · [学生模型](#student) · [蒸馏对照图](#kd-groups) · [上线与回退](#evaluation)
 
-## 上篇 · v1.0 预训练选型与共用导出工具
+## 上篇 · v1.0 端侧场景模型补齐与共用导出工具
 
-**当前状态**　Android 已有 MediaPipe Full 和 MobileCLIP-S0，iOS 使用 Apple Vision，场景资源可选。选型前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图模型只在有收益的平台和场景启用，缺模型时使用几何规则和手选参考。
+**当前状态**　Android 已有 MediaPipe Full 和 MobileCLIP-S0，iOS 使用 Apple Vision 且 Build 3 已接入同一份 MobileCLIP-S0 ONNX（待 macOS 构建与双端验证；Build 2 IPA 未带场景权重，仅供降级对照）。v1.0 正式版要求双端离线场景匹配；新增实时负载前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图能力在 v1.0 固定使用几何规则与参考叠影，AI 构图建议框留到 [v1.5 路线 D](#upgrade)。
 
 Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VIDEO。详见[构建与测试](../app/README.md#diagnostic-build)。Release 忽略旧自训练头，A/B 对照仅在 Debug 启用。
 
@@ -29,87 +29,44 @@ Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VID
 1. 先用少量获准样例核对原版推理、处理算子和下游结果。只在桌面对照通过后投入手机验证。
 2. 8B 模型的 BF16 权重按每参数 2 字节估算约 16 GB，另需激活、图像输入及缓存。先测实际峰值与吞吐，再决定量化或换更大显存实例。
 
+<a id="mobileclip"></a>
+
+### Phase 3.5 · iOS MobileCLIP-S0 离线场景匹配
+
+**目标与现状**　用同一场景特征空间检索内置和私人姿势模板。智能模式判断是否有人仍靠姿态观测。Build 3 两端共用 ONNX 权重，已接入 Release 验包。iOS 待编译，双端待同图验证。交付条件见[开发清单](ROADMAP.md#phase-3-5)。
+
+#### 从 Android 基准到离线 IPA
+
+1. **固定来源。** 以 [Android 清单](../app/scripts/android-models.json)中 `mobileclip_s0_vision.onnx` 的固定提交和 SHA-256 为参照，与[建库常量](../tools/template_builder/constants.py)核对。登记源权重、视觉投影层、输入输出名称、工具版本、转换和随包分发许可。缺授权时暂停对应交付，报告阻塞项。
+2. **在电脑建立基准。** 用[建库编码器](../tools/template_builder/embed.py)和桌面 ONNX Runtime CPU 生成样例输出。每个样例保存图片摘要、旋正后的有效区域、输入张量、投影后原始向量、单位向量、候选 ID 和点积分数。固定内置库版本、关节输入与屏蔽列表。只用获准样例，私人参考留在设备。
+3. **复用同一份 ONNX。** iOS 与 Android 固定 ONNX Runtime 1.24.3，输入 `pixel_values` 为 FP32 RGB、NCHW、短边 256 居中裁剪后除以 255，输出 `image_embeds` 为 512 维，经 L2 归一化参与检索。
+4. **复现桌面对照。** 在仓库根目录运行 `python tools/verify_scene.py --output data/scene-build3.json`。使用现有 28 张内置缩略图，保存图像和索引摘要、单位向量与前三名。该自检用于发现输入类型、索引和排序问题，实拍命中率另测。
+5. **打包与实测。** 同步实现[原生接入和索引迁移](ARCHITECTURE.md#scene-runtime)及[Release 验包](../app/README.md#model-release)。分别保留源模型与实际打包资源的散列。新装断网首次使用、清缓存重启后均需成功，不能依赖预先下载的缓存。
+
+#### 如何判断双端推荐是否一致
+
+| 测试层 | 固定输入与操作 | 检查与失败定位 |
+| --- | --- | --- |
+| 张量 → 向量 | 同一批预处理好的 FP32 张量分别送入桌面、Android 和 iPhone | 校验有限、非零、512 维及 L2 归一化。比较余弦相似度最小值、分位数和最差样例。问题优先查投影层、输出名称与精度 |
+| 图片 → 向量 | 同一文件覆盖横竖、EXIF 旋转、奇数尺寸、暗光和左右不对称场景 | RGB，短边等比缩放至 256，中心裁 256×256，除以 255，不再应用均值方差，NCHW `[1,3,256,256]`。对照双线性插值、舍入、色序和镜像，检查有无重复预处理 |
+| 向量 → 排序 | 固定同一批有效人像模板和关节，按[兼容性过滤与点积排序](../app/src/vision/poseRetriever.ts)回放 | 比较首选一致率、前三重合率及分差。候选不足三项按实际数，空池单列。预先约定并列处理，不能事后删除不一致样例 |
+| 实拍 → 用户体验 | 同一人物更换背景、同一背景改变景别、手选后换景，再恢复自动；补测导入、删除与重启 | 分开报告场景检索、姿态筛选和手选结果。用独立标注的可接受模板集合测 Hit@3，同时报告覆盖率和换景延迟。相同排名本身不能证明推荐有用 |
+
+**建议首轮工程目标，尚无实测值。** 对同张量浮点输出，逐例余弦相似度 ≥ 0.999。对同文件、固定候选池的有效查询，前三重合率均值 ≥ 95%（交集数量除以两端共同约定的 K，K 取 3 与可用候选数中的较小值）。与桌面基准分别比较，并报告两手机间差异。这两项仅用于发现转换问题。先用开发集确定容差、样本量和用户效果底线，留出集按拍摄会话隔离。正式报告对照现有按景别顺序推荐，分场景列出命中数、查询数、无结果数和失败原因。无真实推理、无可比样本或无有效检索证据均不能放行。
+
+**命中与覆盖**　对已标注至少一个可接受模板的独立查询，前三项有任一可接受项就算命中。Hit@3 用命中查询数除以全部此类查询数，无结果仍计入分母。覆盖率用实际返回有效候选的查询数除以同一分母。单列无合适模板的场景，检查是否误推荐。实拍排序差异先排除两端姿态检测导致的候选池变化，勿把近似关节差异算作转换误差。
+
 <a id="selection"></a>
 
-### Phase 4 预训练构图模型决策流程
+### 二、v1.0 构图方案取舍（取消 CACNet / GAIC 端侧接入）
 
-用同一个问题比较三种办法。比如拍海边人像时，规则能检查水平和切头，CACNet 直接给一个取景框，GAIC 给多个候选框排序。建议只影响取景提示，不能自动裁剪成片。
+经方案评估，**v1.0 不再移植、接入 CACNet 或 GAIC 原版模型到手机端**：
 
-```mermaid
-flowchart TD
-    Check["4.0 · 分别核查权重、许可和算子"] --> Gate40{"至少一个候选合规可用？"}
-    Gate40 -->|否| R["关闭构图模型<br/>验证规则与手动参考回退"]
-    Gate40 -->|CACNet 可用| C["4.1 · CACNet<br/>复现单框与四画幅扩展"]
-    Gate40 -->|GAIC 可用| G["4.1 · GAIC<br/>复现候选框排序与整图分"]
-    C --> O["4.2 · 导出 FP32 ONNX<br/>与 Python 原版核对数值与画幅"]
-    G --> O
-    O --> Gate42{"有候选通过导出与数值对齐？"}
-    Gate42 -->|否| R
-    Gate42 -->|是| A["4.3 · Android 同机实拍<br/>仅记录差异，不改界面提示"]
-    A -.->|坐标或画幅偏移| O
-    A --> V["4.4 · 验证集校准阈值<br/>冻结参数，再做独立实拍盲测"]
-    V --> D{"比规则更有用且足够稳定？"}
-    D -->|均未通过| R
-    D -->|通过| F["按平台保留合格 FP32 版本"]
-    F --> Opt{"是否做 4.5 可选优化？<br/>（P1 量化 / iOS CoreML EP）"}
-    Opt -->|跳过 P1| QA(["进入 Phase 5"])
-    Opt -->|执行| Q["4.5 · 量化或 iOS 加速<br/>重测精度、速度与温升"]
-    Q --> QGate{"复验有收益且不退化？"}
-    QGate -->|是| Fast["启用通过复验的优化版"] --> QA
-    QGate -->|否| Back["退回合格 FP32<br/>或关闭该平台增强"] --> QA
-    R --> QA
-    classDef decision fill:#fff4d6,stroke:#ca8a04,color:#713f12
-    classDef ship fill:#dcfce7,stroke:#16a34a,color:#14532d
-    class Gate40,Gate42,D,Opt,QGate decision
-    class QA ship
-```
+1. **体验与维护取舍**：v1.0 已通过几何规则（水平、留白、中心、切头/切脚保护）、28 张内置人像模板与参考叠影完整覆盖拍摄体验。原版 CACNet（VGG16 体积较大、无整图分差易误催促）与 GAIC（依赖自定义 RoDAlign 算子）存在端侧部署与许可验证负担，且后续 v1.5 会全面替换为自研轻量模型，先行端侧适配属于重复投入。
+2. **数据集保留，模型代码不上线**：**取消 GAIC 模型代码与权重接入**，但在许可核实合规的前提下，**保留 [GAICD](https://github.com/HuiZeng/Grid-Anchor-based-Image-Cropping-Pytorch) 公开框评分数据集**用于 v1.5 Phase 8 的 A1 轻量基底训练；若仅在电脑或 Colab 对比学术指标，也不导出到手机端。
+3. **契约复用**：[framingEvaluation.ts](../app/src/vision/framingEvaluation.ts) 的目标比例外扩、主体防切头、过期丢弃与[统一裁决顺序](ARCHITECTURE.md#decision)保持冻结，v1.5 路线 D 直接接入即可。
 
-- **每个候选独立推进**。4.0～4.4 的 P0 要求是给出结论。某个候选早期失败就停止该分支，另一个继续；两者都在 4.0～4.2 提前阻塞时，直接走规则与手动参考回退，跳过 4.3～4.5 的模型专属检查。
-- **调试与验收分开**。先在 Colab 用 15～20 张获准图片调试坐标（重点检查 `9:16` / `1:1` 扩展有效率）。实拍再看合格画面是否被打扰、可改善的画面有多少得到有效提示、是否切头以及提示延迟。小样本调试结果不能证明准确率。
-- **先定位错误**。Python 框正确但手机框偏移，先回 4.2 查旋转、缩放与坐标。框对了却总在催用户移动，先回 4.4 查阈值和稳定性。两类问题都可先通过工程修复验证。
-
-详见[阶段安排](ROADMAP.md#stage-4)、[手机裁决顺序](ARCHITECTURE.md#decision)与[模型复现](#pretrained)。
-
-<a id="pretrained"></a>
-
-### 二、Phase 4 预训练构图模型选型与复现
-
-#### 候选清单与适用范围
-
-| 方案 | 本次用途 | 必须验证的差异 |
-| --- | --- | --- |
-| 几何规则 | 现有对照与长期回退 | 同一批样例保存规则结论和真实可见提示 |
-| 原版 [CACNet 非官方实现](https://github.com/bo-zhang-cs/CACNet-Pytorch) | 优先复现单框效果 | 核实权重与分发范围，实测 VGG16 导出包体积和端侧延迟，分画幅统计比例调整后仍有效的框占比 |
-| 原版 [GAIC](https://github.com/HuiZeng/Grid-Anchor-based-Image-Cropping-Pytorch) | 备选候选框排序 | 核实 MobileNetV2 版本与权重是否配套，验证 RoI/RoD 算子迁移和整图分可比性，按候选数量测整条链路耗时 |
-| GAICD 轻量自训（仅 v1.5） | 两个预训练方案均未通过，或 v1.5 替换自研构图模型时单独立项 | 在许可范围内复用已有框标注训练轻量评分模型，记录实际训练时长、导出体积与真机收益。v1.0 不等待这项试验 |
-| CACNet FP16 / INT8 | 4.5 按需比较体积、精度和耗时 | 是否比同机 FP32 更合适，是否增加误提示 |
-| MobileNetV3 等个人微调学生 | 个人场景效果不足时的研究备选 | 结合个人实拍难例训练新评分头与 `reframe` 头，归入下篇 |
-
-**4.0 审查**。登记上游提交、权重、配置、下载来源、文件大小、SHA-256、依赖与许可。代码、权重、训练数据和再分发范围分别核实。缺授权时停止相应操作。保留平台、依赖版本、输入样例清单和失败记录。10～25 MB、端侧单帧推理低于 80 ms 是试验预算，原版没有达标保证。
-
-#### CACNet 先复现固定输入
-
-1. 以 [config_cropping.py](https://github.com/bo-zhang-cs/CACNet-Pytorch/blob/main/config_cropping.py) 的 `image_size=(224,224)`、`keep_aspect_ratio=False`、VGG16 为起点。按 [demo.py](https://github.com/bo-zhang-cs/CACNet-Pytorch/blob/main/demo.py) 将旋正的完整有效画面转为 RGB，宽高分别缩放到 224，像素缩至 0～1 后用均值 `[0.485,0.456,0.406]` 和标准差 `[0.229,0.224,0.225]` 归一化。记录实际插值与图像库版本。对照脚本需关闭演示预处理里的随机镜像，不能让左右方向随机变化。
-2. [模型源码](https://github.com/bo-zhang-cs/CACNet-Pytorch/blob/main/CACNet.py)的裁剪分支返回 `(logits, kcm, box)`。第三项是输入像素坐标。包装器只导出这项，按 x 除以输入宽度、y 除以输入高度得到归一化框。前两项不能当作整图或候选框美学分。
-3. **原始取景比例与模型张量尺寸分开**。3:4、4:3、1:1、16:9 及其实际持机方向均先走相同的固定输入。原版直接缩放时，归一化 x、y 分别乘有效画面的宽高即可还原像素位置。预生成锚点和采样网格依赖配置尺寸，直接声明动态宽高不会重建这些缓冲。改用多尺寸、等比缩放或补边前，应另建实验，核对特征对齐、锚点、权重和反变换。
-4. 先对照反变换后的连续像素框，再统一边界和舍入。按[手机裁决顺序](ARCHITECTURE.md#decision)在实际画幅 W×H 中将 w×h 单框向外扩到目标比例，取 `s = max(w/W, h/H)`，扩展为 `sW × sH` 并平移回画内。复查包含关系、主体保护和稳定性。例如在 900×1600 中，810×1000 扩为 810×1440，与完整画面的 IoU 为 0.81。建议框不参与成片裁剪。
-
-#### GAIC 原版与重训方案分开
-
-- **原版复现**。按对应权重版本的配置复现候选采样、预处理和 [croppingModel.py](https://github.com/HuiZeng/Grid-Anchor-based-Image-Cropping-Pytorch/blob/master/croppingModel.py) 中的 RoIAlign、RoDAlign、拼接和评分头。记录特征缩放、区域边界、采样和池化约定。整图的丢弃区域为空，须单独验证整图分和候选分的可比性。
-- **等价迁移**。若要去掉自定义扩展，逐层对照原始两路特征、拼接特征、最终分数及 Top-K 排序。数值或排序不一致时停在原版对照阶段，不能仅凭 ONNX 文件可加载通过验收。
-- **更换池化方式**。只取单路积分图均值或简单双线性池化会改变特征语义，甚至改变输入维数。新 MLP 评分头须重新训练，必要时再微调主干。该分支单独命名和评估，不能沿用原评分权重或沿用原模型验收结论。
-
-#### 每一步要交付什么
-
-| 开发阶段 | 检查与产物 |
-| --- | --- |
-| [4.0](ROADMAP.md#phase-4-0) / [4.1](ROADMAP.md#phase-4-1) · P0 | 先审查再复现。使用 15～20 张授权样例（重点检验 CACNet 在 `16:9` 竖握（`9:16`）与 `1:1` 下的比例扩展有效率），留存原图、变换、原始框或候选评分、叠图及运行环境。该批只用于调试 |
-| [4.2](ROADMAP.md#phase-4-2) · P0 | 按第四节导出 FP32。对照原版、适配器与桌面 ONNX，逐级归因 |
-| [4.3](ROADMAP.md#phase-4-3) / [4.4](ROADMAP.md#phase-4-4) · P0 | Android 先只记录差异，随后用独立开发验证集校准提示策略。冻结阈值后在留出样例上与规则比较 |
-| [4.5](ROADMAP.md#phase-4-5) · P1 | 仅对通过验收的浮点模型尝试量化与 iOS 加速，按平台复验。不训练新权重，不改变 Phase 6 基础相机双端验收要求 |
-
-若候选不可复现、转换结果漂移、真机收益不足或许可不允许交付，记录停止原因。若 CACNet 与 GAIC 均未通过，v1.0 用几何规则和手动参考叠影完成全部产品功能交付，4.3～4.4 验收规则回退路径，跳过 4.5。自训模型统一留到 **v1.5**。
+详见[阶段安排](ROADMAP.md#stage-4)与[构图接口](ARCHITECTURE.md#analyzer)。
 
 <a id="colab"></a>
 
@@ -208,7 +165,7 @@ execute("-m", "training.route_b.export", "--scene-weights", run / "b/scene_proj.
 print(run)
 ```
 
-**单元 4 · 先校验再下载**。直接跳至 [4.3](#parity)，执行通用函数和 A/B 校验打包单元。4.2 仅针对待适配的 CACNet。所有步骤沿用同一个 `run`，若内核已重启则从本次输出记录恢复 `run` 和 `mode`，不要重新执行单元 3 来恢复变量。
+**单元 4 · 先校验再下载**。直接跳至 [4.2](#parity)，执行通用函数和 A/B 校验打包单元。所有步骤沿用同一个 `run`，若内核已重启则从本次输出记录恢复 `run` 和 `mode`，不要重新执行单元 3 来恢复变量。
 
 <a id="export"></a>
 
@@ -252,50 +209,13 @@ Android 侧依赖为 `onnxruntime-android:1.24.3`（见 [build.gradle](../app/mo
 
 | 文件 | 输入（单帧） | 输出 | 适用阶段与架构 |
 | --- | --- | --- | --- |
-| `composition_head.onnx` | `embedding [1,512]` | `score [1]` | 现有 A 对照（`frameline-trained/`） |
-| `scene_proj.onnx` / `pose_tower.onnx` | `[1,512]` / `[1,132]` | `[1,512]` | 现有 B 对照（必须同批次配套） |
-| `cacnet_fp32.onnx`（拟议包装器） | `image [1,3,224,224]` | `crop_box [1,4]`，有效画面归一化坐标 | Phase 4.2 仅导出框。画幅约束与主体检查在手机执行 |
-| GAIC 原版迁移（待验证） | 以选定实现的图像、区域和采样约定为准 | 原候选次序对应的分数 | 先验证两路特征等价，不能套用 CACNet 包装器 |
-| `framing_backbone.onnx` 与 `framing_head.onnx`（v1.5 自训示例） | 主干 `[1,3,H,W]`，评分头 `[K,C]` | 空间特征与 `scores [K]` | K 含整图。使用新池化时训练新头。可选第四通道需另建协议 |
-
-#### 4.2 CACNet 单框适配与导出模板
-
-下例依赖已按上游配置加载、核对过的模型和预处理张量，仓库未提供该加载器。先在 CPU 上验证输出，使用支持现代导出参数的环境，参见 [PyTorch ONNX 教程](https://docs.pytorch.org/tutorials/beginner/onnx/export_simple_model_to_onnx_tutorial.html)。新导出器的调用示例使用 opset 18，具体以实际运行时兼容性为准。旧环境先检查 `torch.onnx.export` 签名，若需旧导出器且支持该参数应显式设 `dynamo=False`。不要靠省略参数猜测后端，也不要修改文件版本号绕过算子错误。
-
-```python
-from pathlib import Path
-import torch
-
-class CACNetBox(torch.nn.Module):
-    def __init__(self, model):
-        super().__init__()
-        self.model = model
-        self.register_buffer("scale", torch.tensor([[224., 224., 224., 224.]]))
-
-    def forward(self, image):
-        _, _, box_px = self.model(image, only_classify=False)
-        return box_px / self.scale
-
-def export_cacnet(model, image, out_path):
-    path = Path(out_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    x = image.detach().cpu().float()
-    assert x.shape == (1, 3, 224, 224) and torch.isfinite(x).all()
-    wrapper = CACNetBox(model.cpu().float()).eval()
-    with torch.no_grad():
-        reference = wrapper(x)
-    assert reference.shape == (1, 4) and torch.isfinite(reference).all()
-    torch.onnx.export(wrapper, (x,), str(path), input_names=["image"],
-                      output_names=["crop_box"], opset_version=18,
-                      dynamo=True, external_data=False)
-    return path, {"image": x.numpy()}, reference.numpy()
-```
-
-先用同一输入对比原始像素框除以 224 的结果与包装器输出。再把函数的三个返回值传入 `parity(*result, output_name="crop_box")`。数值一致后仍须检查框的顺序、范围和主体完整性。不要在数值对齐前裁掉越界值掩盖问题。若模型含设备绑定张量、自定义算子或图捕获失败，先定位失败节点，再做等价替换和逐层对照。该模板不承诺一次导出成功。
+| `composition_head.onnx` | `embedding [1,512]` | `score [1]` | 现有 A 对照（`frameline-trained/`，仅 Debug） |
+| `scene_proj.onnx` / `pose_tower.onnx` | `[1,512]` / `[1,132]` | `[1,512]` | 现有 B 对照（必须同批次配套，仅 Debug） |
+| `framing_backbone.onnx` 与 `framing_head.onnx`（v1.5 自训） | 主干 `[1,3,H,W]`，评分头 `[K,C]` | 空间特征与 `scores [K]` | v1.5 路线 D（K 含整图；可选第四通道需另建协议） |
 
 <a id="parity"></a>
 
-#### 4.3 单输出数值校验与 A/B 打包
+#### 4.2 单输出数值校验与 A/B 打包
 
 ```python
 import numpy as np
@@ -362,12 +282,12 @@ print("Download:", archive)
 
 从 Colab 文件面板下载打印出的本次压缩包，确认可解压后再断开。此包仅供私人实验归档，不含原始照片、`embeddings.json` 或 `pairs.json`。发布前另审查环境清单中的私有地址和凭据、权重及素材许可。若有外部权重文件，须检查目标加载器能否读取完整依赖。演示包不得部署。随机输入只验证接口，真实评估还要用留出数据检查得分与排序。
 
-#### 4.4 量化、打包与端侧验收
+#### 4.3 量化、打包与端侧验收
 
-1. **4.3 Android**。从 CPU FP32 基线开始，记录权重总大小、执行后端、节点分配、数据拷贝、预处理、推理、后处理与总延迟的 P50/P95，另测峰值内存、快门和温升。未实测前不承诺硬件覆盖率或任何子步骤的耗时。
-2. **4.4 规则融合**。遵循[统一裁决](ARCHITECTURE.md#decision)，先验证用户锁、坐标、目标比例、主体完整性和置信度。CACNet 不生成整图分差。GAIC 仅在分数可比时增加分差要求。使用验证集校准，在独立样本上报告各场景的提示覆盖率、误打扰和切头变化。
-3. **4.5 可选优化**。先保留通过的浮点包，再试 FP16 或静态 INT8。按 [ONNX Runtime 量化指南](https://onnxruntime.ai/docs/how-to/quantization.html)用 `CalibrationDataReader` 提供同预处理的训练集代表样本。无合规校准图时跳过静态量化。对照保留敏感层浮点的版本，按[替换门槛](#evaluation)判断收益。iOS 单独评估 [CoreML EP](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html) 的图分区、CPU 回退和传输成本，失败时关闭对应增强。
-4. **发布**。随包交付模型与附属文件、`manifest.json`、授权可分发的 `parity_cases.json` 和报告。列出散列、来源、运行时、实际 opset、输入输出名与单位、缩放插值、标准化、框变换、候选及校准版本。先在暂存位置自检，切换失败恢复上一有效包或规则。Android 的 A/B 加载目录不能直接用来安装 CACNet 或 GAIC。按 [Phase 6](ROADMAP.md#release) 分平台登记开放能力。
+1. **桌面与 Android FP32 基线**：先按 [ONNX 校验函数](#parity)确认导出的 FP32 模型与 PyTorch 在桌面端数值对齐，再从 Android CPU FP32 基线测起，记录权重大小、数据拷贝、预处理、推理、后处理 P50/P95、峰值内存、快门与温升。
+2. **双端规则融合**：遵循[统一裁决](ARCHITECTURE.md#decision)，先验证用户锁、坐标、目标比例、主体完整性和置信度，确保候选框与整图分差同尺度可比。使用独立验证集校准后，再在盲测集评估提示覆盖率、误打扰与切头变化。
+3. **可选量化与 iOS 加速**：保留通过验收的浮点包后，可试 FP16 或静态 INT8。按 [ONNX Runtime 量化指南](https://onnxruntime.ai/docs/how-to/quantization.html)用 `CalibrationDataReader` 提供同预处理的训练集代表样本（无合规校准图时跳过静态量化），并按[替换门槛](#evaluation)判断是否启用。iOS 单独评估 [CoreML EP](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html) 的图分区、CPU 回退和传输成本，不达标时关闭增强。
+4. **打包与回退**：随包交付模型文件、`manifest.json`、可分发的 `parity_cases.json` 与验收记录（标明散列、运行时、opset、输入输出名与预处理协议）。先在暂存位置自检，切换失败时恢复上一有效版本或 v1.0 几何规则。
 
 ---
 
@@ -710,7 +630,7 @@ L总                 = mean_valid(L排序) + λ_ref × mean_valid(L_reframe)
 experiment: framing_twostage_v1
 data_version: v001
 seed: 17
-input_short_side: 256          # v1.5 路线 D 起点，原版 CACNet 仍按 224×224 复现
+input_short_side: 256          # v1.5 路线 D 起点
 input_channels: 3             # 试验第 4 通道前须按第五节转换首层
 backbone: mobilenet_v3_large
 head: twostage_sat_pool_mlp_plus_reframe

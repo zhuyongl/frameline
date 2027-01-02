@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { ASPECT_RATIOS, cropRectForAspect, previewAspectValue } from '../camera/aspect';
 import { planFrameTasks } from './frameScheduler';
 import { analysisSize, createFrameRequest, visibleFrameRect } from './frameRequest';
 
@@ -41,6 +42,21 @@ describe('camera frame handoff', () => {
     const image = { dispose() {} };
     request.accept(id, image);
     assert.equal(await good, image);
+  });
+
+  it('aligns analysis and saved photo centers for every aspect and orientation', () => {
+    for (const ratio of ASPECT_RATIOS) {
+      for (const landscape of [true, false]) {
+        const aspect = previewAspectValue(ratio, landscape);
+        const [w, h] = landscape ? [640, 480] as const : [480, 640] as const;
+        const rect = visibleFrameRect(w, h, aspect);
+        const saved = cropRectForAspect(w * 6, h * 6, aspect);
+        assert.ok(Math.abs(rect.w - (saved?.width ?? w * 6) / 6) <= 1);
+        assert.ok(Math.abs(rect.h - (saved?.height ?? h * 6) / 6) <= 1);
+        assert.ok(Math.abs(rect.x * 2 + rect.w - w) <= 1);
+        assert.ok(Math.abs(rect.y * 2 + rect.h - h) <= 1);
+      }
+    }
   });
 
   it('matches cover preview for portrait, landscape and square frames', () => {

@@ -6,7 +6,7 @@
 
 [核心亮点](#highlights) · [项目架构](#architecture) · [开发进度](#progress) · [快速开始](#quick-start) · [文档与图册](#docs)
 
-> **当前测试版 `1.0.0 (2)`**　[Android APK 与分组复测说明](docs/ROADMAP.md#android-build)。智能模式卡顿与退出仍待故障机验证。iOS 本轮已导出生产 JS 包，双端均未完成发布验收。
+> **当前开发版本为 `1.0.0 (3)`。** [Build 2 双端基线包](docs/ROADMAP.md#android-build)保留作对照。Build 3 修正 Android 场景输入类型，iOS 接入同一份 ONNX 权重，待 macOS 原生构建与双端真机验收。故障机退出原因仍待确认。
 
 <a id="highlights"></a>
 
@@ -69,7 +69,8 @@ flowchart TD
 | 能力 | Android | iOS |
 | --- | --- | --- |
 | 人体姿态 | MediaPipe Pose Landmarker Full | 系统 Apple Vision |
-| 场景匹配 | Release 默认内置 MobileCLIP-S0，使用 ONNX Runtime 推理 | Core ML 场景模型可选，当前基线包未内置，使用手选模板 |
+| 场景匹配 | Release 内置 MobileCLIP-S0，ONNX Runtime 推理，待真机验证 | 已接入同版 ONNX Runtime 和离线权重，[Phase 3.5](docs/ROADMAP.md#phase-3-5) 待编译和对照 |
+| 构图建议 | v1.0 固定使用几何规则与参考叠影；AI 构图框留至 v1.5 路线 D | 同左 |
 | 实时分析 | 使用内存帧，推理图像长边最多 480 像素，省去预览截图和临时 JPEG | 已按需取帧，视觉推理仍经 JPEG 文件中转 |
 
 [参考导入](app/src/import/)和[本地存储](app/src/storage/)负责管理参考副本、缩略图、模板与偏好。[离线建库](tools/README.md)和[训练工具](tools/training/README.md)在电脑或云端单独运行，拍照时无需连接训练服务。
@@ -86,7 +87,9 @@ flowchart TD
 | --- | --- |
 | [Phase 0～1](docs/ROADMAP.md#stage-0) | 已接入相机、分步引导、参考导入和持久保存。APK 与未签名 IPA 已构建校验，双端真机验收尚未完成。 |
 | **[Phase 2](docs/ROADMAP.md#stage-2) · 当前重点** | Android 已接入按需内存帧、姿态与场景分帧、分级限载及 A～G 对照。平放时停用立起口令，后摄俯拍可用双圆点。待定位退出原因，实测预览、延迟、内存和发热。 |
-| [Phase 3～6](docs/ROADMAP.md#stage-3) · v1.0 | 可换方案、点选跟踪、按景别筛选、逐张确认导入、仅本次使用或补算场景特征。CACNet 和 GAIC 暂无通过验证的权重，继续使用几何规则。剩余工作包括双端离线、持续拍摄与保存恢复验收。 |
+| [Phase 3](docs/ROADMAP.md#stage-3) · P0 | 已接入点选跟踪、换方案与私人参考。复测 [iOS MobileCLIP-S0](docs/MODEL_TRAINING.md#mobileclip)，验证双端断网推荐、私人参考补算与 Top-3 一致性。 |
+| [Phase 4](docs/ROADMAP.md#stage-4) · P0 | 已取消 CACNet / GAIC 端侧接入。完成四画幅规则构图验收，冻结裁决接口供 v1.5 路线 D 复用。 |
+| [Phase 5～6](docs/ROADMAP.md#stage-5) · P0 | 复核包体、推理和发热，演练损坏与回退。用最终包验收双端场景检索、构图决策、持续拍摄和保存恢复。 |
 | [Phase 7～12](docs/MODEL_TRAINING.md#training) · v1.5 | 训练构图与姿势推荐模型，按需蒸馏。用相同场景对比效果与端侧开销，验证通过后逐项替换，保留回退路径。 |
 
 [功能完成情况](docs/ROADMAP.md#status) · [真机验收清单](docs/ROADMAP.md#acceptance) · [Expo 配置](app/app.json) · [依赖和版本](app/package.json)
@@ -117,6 +120,8 @@ Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同�
 
 ### iOS 云端打包与自签
 
+Build 3 的工作流会校验并打包 MobileCLIP-S0，Release 缺少模型或摘要不符会中止上传。详见[双端验包要求](app/README.md#model-release)。
+
 1. 确保[工作流](.github/workflows/ios-ipa.yml)及完整应用已在默认分支。进入 **Actions → Build Unsigned iOS IPA** 触发 Release，使用 macOS 26 与 Xcode 26.6。
 2. 下载 Artifact ZIP，将未签名 IPA 和校验文件一起解压到仓库根目录下的 `dist/ios/`，核对 `FrameLine-unsigned-Release.ipa` 的 SHA-256。
 3. 按[Windows 自签和真机验收手册](app/README.md#ios-ipa)用 Sideloadly 本地签名。验证离线启动、拍摄保存、实时姿态和参考导入。新增 Worklets 依赖后需重新构建原生包。
@@ -134,11 +139,11 @@ Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同�
 | 谁会使用，怎样完成一次拍摄 | [产品需求](docs/PRD.md) · [产品亮点](docs/PRD.md#highlights) · [典型场景](docs/PRD.md#scenarios) · [手机交互](docs/PRD.md#pages) |
 | 相机、推理和保存如何协作 | [系统整体架构图](docs/ARCHITECTURE.md#system-overview) · [帧处理流程](docs/ARCHITECTURE.md#pipeline) · [保存恢复](docs/ARCHITECTURE.md#capture) |
 | 已完成什么，下一步开发和验证什么 | [需求清单与开发计划](docs/ROADMAP.md) · [开发流程图](docs/ROADMAP.md#overview) · [功能状态](docs/ROADMAP.md#status) · [真机验收](docs/ROADMAP.md#acceptance) |
-| 如何选模型、准备数据和训练 | [模型手册](docs/MODEL_TRAINING.md) · [预训练选型](docs/MODEL_TRAINING.md#selection) · [自训练迭代图](docs/MODEL_TRAINING.md#training) · [Colab 操作](docs/MODEL_TRAINING.md#colab) |
+| 如何选模型、准备数据和训练 | [模型手册](docs/MODEL_TRAINING.md) · [iOS 场景检索](docs/MODEL_TRAINING.md#mobileclip) · [v1.0 构图取舍](docs/MODEL_TRAINING.md#selection) · [自训练迭代图](docs/MODEL_TRAINING.md#training) · [Colab 操作](docs/MODEL_TRAINING.md#colab) |
 
 ### 按图了解定格线
 
-四份文档共 20 张图，其中 9 张讲技术架构。
+四份文档共 19 张图，其中 9 张讲技术架构。
 
 | 主题 | 图解 |
 | --- | --- |
@@ -146,10 +151,10 @@ Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同�
 | 技术如何组合 | [技术栈](docs/ARCHITECTURE.md#tech-stack) · [多线程协作](docs/ARCHITECTURE.md#threading) · [双端模型部署](docs/ARCHITECTURE.md#model-deployment) · [数据存储](docs/ARCHITECTURE.md#storage-map) |
 | 手机怎样处理画面 | [智能分流](docs/ARCHITECTURE.md#route-graph) · [Android 单帧时序](docs/ARCHITECTURE.md#android-timing) · [目标管线](docs/ARCHITECTURE.md#pipeline) · [保存与核对](docs/ARCHITECTURE.md#save-flow) |
 | 当前开发与验收 | [版本路线](docs/ROADMAP.md#overview) → [卡顿与退出排查](docs/ROADMAP.md#realtime) → [真机取证](docs/ROADMAP.md#test-map) |
-| 模型从哪里来 | [v1.0 预训练选型](docs/MODEL_TRAINING.md#selection) · [v1.5 迭代总图](docs/MODEL_TRAINING.md#training) |
+| 模型从哪里来 | [v1.0 构图取舍](docs/MODEL_TRAINING.md#selection) · [v1.5 迭代总图](docs/MODEL_TRAINING.md#training) |
 | 自训练如何落地 | [数据划分](docs/MODEL_TRAINING.md#dataset-split) → [路线 D](docs/MODEL_TRAINING.md#route-d) → [蒸馏对照](docs/MODEL_TRAINING.md#kd-groups) → [ONNX 验证](docs/MODEL_TRAINING.md#export-flow) |
 
-**[交互式离线图册](docs/assets/diagrams.html)**　下载 HTML 或克隆仓库后，用浏览器打开即可离线浏览全部 20 张图。首页是系统整体架构图，支持目录跳转、翻页和缩放。
+**[交互式离线图册](docs/assets/diagrams.html)**　下载 HTML 或克隆仓库后，用浏览器打开即可离线浏览（提示：本次移除了 `MODEL_TRAINING.md` 的 CACNet/GAIC 决策图后，如需同步离线图册可重新生成）。首页是系统整体架构图，支持目录跳转、翻页和缩放。
 
 ### 文档附件与构建产物
 

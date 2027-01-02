@@ -60,5 +60,5 @@ export function useFrameSource(_camera: RefObject<CameraRef | null>, aspect: num
       if (!keepOriginal) image.dispose();
     }
   }, [request, aspect]);
-  return { frameOutput, takeSample };
+  return { frameOutput, takeSample, cancelSample: request.cancel };
 }

@@ -157,6 +157,19 @@ function matchTrack(poses: PoseKeypoint[][], previous: PoseTrack) {
   return { ambiguous, pose: ambiguous ? null : candidates[0]?.pose ?? null };
 }
 
+function matchTap(poses: PoseKeypoint[][], tap: { x: number; y: number }) {
+  const hits = poses.filter(p => containsTap(poseBounds(p)!, tap.x, tap.y));
+  const nearest = pickPoseAtTap(hits, tap.x, tap.y);
+  if (!nearest) return { pose: null, ambiguous: false };
+  const distance = (pose: PoseKeypoint[]) => {
+    const b = poseBounds(pose)!;
+    return Math.hypot(b.cx - tap.x, b.cy - tap.y);
+  };
+  const best = distance(nearest);
+  const ambiguous = hits.some(p => p !== nearest && distance(p) - best < .025);
+  return { pose: ambiguous ? null : nearest, ambiguous };
+}
+
 export function selectPose(input: {
   poses: PoseKeypoint[][];
   tap: { x: number; y: number } | null;
@@ -173,10 +186,11 @@ export function selectPose(input: {
   }
   const seed = { cx: tap.x, cy: tap.y, area: 0, seenAt: now };
   const last: PoseTrack = tapChanged ? seed : previous ?? seed;
-  const expired = last.reselect || now - (last.seenAt ?? now) >= OCCLUSION_MS;
+  const age = now - (last.seenAt ?? now);
+  const expired = last.reselect || age < 0 || age >= OCCLUSION_MS;
   const match = expired ? null : last.area > 0
     ? matchTrack(poses, last)
-    : { pose: pickPoseAtTap(poses, tap.x, tap.y), ambiguous: false };
+    : matchTap(poses, tap);
   const chosen = match?.pose;
   const b = poseBounds(chosen);
   if (b && chosen) {

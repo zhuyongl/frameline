@@ -17,7 +17,7 @@ import {
   INITIAL_TEMPLATE_LOCK,
   cycleLockedTemplate,
   lockTemplate,
-  noteSubjectPresence,
+  noteSubjectPresence, needsSceneRanking,
   unlockTemplate,
   type TemplateLockState,
 } from '../vision/templateLock';
@@ -325,11 +325,11 @@ export function usePortraitGuidance({
       lockRef.current = nextLock;
       setLock(nextLock);
       captureBaseline(embedding);
-      if (announce && previousId && previousId !== top.templateId) {
+      if (previousId && previousId !== top.templateId) {
         fsmRef.current = INITIAL_PORTRAIT_FSM;
         setSkippedTemplateId(null);
         skippedTemplateIdRef.current = null;
-        showSceneToast('已更新场景推荐');
+        if (announce) showSceneToast('已更新场景推荐');
       }
     };
 
@@ -367,7 +367,7 @@ export function usePortraitGuidance({
 
       if (
         recommendModeRef.current === 'auto' &&
-        !nextLock.lockedTemplateId &&
+        needsSceneRanking(nextLock) &&
         person && stable &&
         vision.sceneEmbedding &&
         !recommendingRef.current
@@ -381,7 +381,7 @@ export function usePortraitGuidance({
             currentKeypoints: keypoints ?? undefined,
           })
           .then((hits: PoseRetrievalHit[]) => {
-            if (lockRef.current.lockedTemplateId || recommendModeRef.current !== 'auto') {
+            if (!needsSceneRanking(lockRef.current) || recommendModeRef.current !== 'auto') {
               return;
             }
             applyHits(hits, embedding, false);
@@ -401,13 +401,13 @@ export function usePortraitGuidance({
           nextLock,
           autoTemplates[0].id,
           autoTemplates.slice(0, 3).map((item) => item.id),
-          'auto',
+          'fallback',
         );
       }
 
       if (
         recommendModeRef.current === 'auto' &&
-        nextLock.lockedTemplateId &&
+        nextLock.lockedTemplateId && nextLock.source !== 'fallback' &&
         vision.sceneEmbedding &&
         vision.lastSceneAt > lastHandledSceneAtRef.current
       ) {

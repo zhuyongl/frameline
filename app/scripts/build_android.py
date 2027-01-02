@@ -67,7 +67,8 @@ def verify_archive(path, variant):
             folder = prefix + "assets/frameline-models/"
             allowed = {folder + model["name"] for model in MODELS}
             unexpected = [entry for entry in archive.namelist()
-                          if entry.startswith(folder) and not entry.endswith("/") and entry not in allowed]
+                          if (entry.startswith(folder) or entry.lower().endswith((".onnx", ".ort", ".task", ".tflite")))
+                          and not entry.endswith("/") and entry not in allowed]
             if unexpected:
                 raise ValueError(f"Release 包含清单外的模型资源 {unexpected}")
         for model in MODELS:

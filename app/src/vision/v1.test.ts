@@ -21,6 +21,13 @@ it('gates heavy tasks independently and recovers gradually after overload', () =
   assert.equal(workload('G', state.tier).scene, false);
   assert.equal(pressureStep(state, 'memory').tier, 3);
   assert.equal(workload('G', 3).pose, false);
+  assert.equal(workload('G', 3).frames, false);
+  let paused = pressureStep(INITIAL_LOAD, 'memory');
+  for (const pressure of ['normal', 'unknown', 'normal', 'warm'] as const) {
+    paused = pressureStep(paused, pressure);
+    assert.equal(paused.tier, 3);
+  }
+  assert.equal(pressureStep(paused, 'normal').tier, 2);
 });
 
 it('isolates diagnostic steps and backs off repeated failures', () => {

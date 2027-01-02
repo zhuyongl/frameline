@@ -1,9 +1,29 @@
 """上传前校验真机 IPA，不解压、不读取签名凭据。"""
 
+import hashlib
+import json
 import plistlib
 import sys
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
+SCENE = next(model for model in json.loads(Path(__file__).with_name("android-models.json").read_text("utf-8"))
+             if model["name"] == "mobileclip_s0_vision.onnx")
+
+
+def verify_scene(archive, root):
+    expected = root + SCENE["name"]
+    weights = [name for name in archive.namelist()
+               if name.lower().endswith((".onnx", ".ort", ".task", ".tflite", ".mlmodel", ".mlpackage", ".mlmodel.bin"))
+               or ".mlmodelc/" in name.lower() or ".mlpackage/" in name.lower()]
+    if weights != [expected]:
+        raise ValueError(f"Missing, duplicate or unapproved model: {weights[:5]}")
+    digest = hashlib.sha256()
+    with archive.open(expected) as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != SCENE["sha256"]:
+        raise ValueError("MobileCLIP SHA-256 mismatch")
 
 
 def verify(path, configuration):
@@ -30,6 +50,12 @@ def verify(path, configuration):
             raise ValueError("Missing app executable")
         if configuration == "Release" and not entries.get(root + "main.jsbundle"):
             raise ValueError("Release has no bundled JavaScript")
+        if configuration == "Release":
+            verify_scene(archive, root)
+            # onnxruntime-objc 静态链接进应用。检查 Objective-C 类名，防止仅复制权重。
+            binary = archive.read(root + info["CFBundleExecutable"])
+            if any(marker not in binary for marker in (b"ORTSession", b"ORTValue", b"ORTEnv")):
+                raise ValueError("Missing ONNX Runtime")
         print(f"Verified {configuration} {root} ({len(entries)} entries)")
 
 

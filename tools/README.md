@@ -2,7 +2,7 @@
 
 **已实现**。本目录的 Python 脚本把获准使用的照片处理为 App 参考模板。个人离线包和手机相册导入均可使用。前者适合批量处理，后者在手机上选图和指定人物。两种来源有独立的文件目录，详见[个人模板包说明](../app/assets/templates/user/README.md)。
 
-**版本分工**　v1.0 Phase 3 补齐 28 张内置模板的环境人像与特写景别，完善无姿态模块时的纯图入库及向量补算。Phase 5 定义样本授权与分组规范，模板包不自动进入训练集。v1.5 Phase 7～12 另建获准数据清单，开展构图与推荐训练。详见[开发计划](../docs/ROADMAP.md#roadmap)、[模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
+**版本分工**　v1.0 Phase 3 补齐 28 张内置模板的环境人像与特写景别，完善无姿态模块时的纯图入库及向量补算。[Phase 3.5](../docs/MODEL_TRAINING.md#mobileclip) 用本工具的 MobileCLIP-S0 输出对照 Android 与 iOS。建库时需记录模型摘要、预处理和模板版本，不兼容的向量须重算。Phase 5 定义样本授权与分组规范，模板包不自动进入训练集。v1.5 Phase 7～12 另建获准数据清单，开展构图与推荐训练。详见[开发计划](../docs/ROADMAP.md#roadmap)、[模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
 
 ## 输出与使用范围
 

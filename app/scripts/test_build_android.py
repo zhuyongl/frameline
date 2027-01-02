@@ -48,6 +48,13 @@ class AndroidArchiveTest(unittest.TestCase):
         for bundle in (False, True):
             android.verify_archive(self.package(bundle=bundle), "release")
 
+    def test_model_outside_manifest_directory(self):
+        path = self.package()
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("assets/other/model.ONNX", b"other")
+        with self.assertRaisesRegex(ValueError, "model.ONNX"):
+            android.verify_archive(path, "release")
+
     def test_javascript_required_for_release(self):
         path = self.package(omit="assets/index.android.bundle")
         android.verify_archive(path, "debug")
