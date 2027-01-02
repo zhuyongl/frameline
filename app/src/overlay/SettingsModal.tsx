@@ -207,6 +207,9 @@ export function SettingsModal({
                 <Pressable style={styles.chip} onPress={() => onRetry(false)}><Text style={styles.chipText}>重试分析</Text></Pressable>
                 <Pressable style={styles.chip} onPress={() => onRetry(true)}><Text style={styles.chipText}>清理模型缓存</Text></Pressable>
               </View>
+              {pendingCount > 0 && <Text style={styles.statusLine}>
+                旧版或缺少特征的参考仍可手选。补算仅在本机进行，完成后可自动推荐。
+              </Text>}
               {pendingCount > 0 && <Pressable style={styles.chip} disabled={repairing} onPress={onRepair}>
                 <Text style={styles.chipText}>{repairing ? '正在补算…' : `补算私人参考的场景特征 · ${pendingCount} 张`}</Text>
               </Pressable>}

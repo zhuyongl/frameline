@@ -1,6 +1,6 @@
 /**
  * 端侧视觉推理层入口。
- * M3 接入 MediaPipe Pose Landmarker 与 MobileCLIP-S0 场景检索。
+ * M3 接入 MediaPipe Pose Landmarker 与 TinyCLIP-8M INT8 场景检索。
  * v1.5：通过 ICompositionScorer / IPoseRetriever 热替换自训练模型。
  */
 export type { ICompositionScorer, IPoseRetriever } from '../types';

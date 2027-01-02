@@ -1,3 +1,4 @@
+import { SCENE_VERSION } from '../storage/parseTemplates';
 import { prepareDiagnosticProfile, type PoseProfile } from './poseProfile';
 import { Platform } from 'react-native';
 import type { NativeRealtimeResult, NativeTrainedModelsResult } from '../../modules/frameline-vision/src/FramelineVisionModule';
@@ -28,6 +29,7 @@ export interface VisionSceneResult {
 
 export type { PoseProfile } from './poseProfile';
 interface NativeVisionModule {
+  sceneVersion?(): string;
   hasLite?(): Promise<boolean>;
   prepareProfile?(pose: boolean, scene: boolean, profile: PoseProfile): Promise<VisionPrepareResult & NativeTrainedModelsResult>;
   resourcePressure?(): Promise<import('./loadPolicy').Pressure>;
@@ -65,6 +67,11 @@ function loadNativeModule(): NativeVisionModule | null {
 }
 
 const nativeModule = loadNativeModule();
+// JS 更新后旧 Dev Client 仍能使用姿态，但不能给新索引写入旧空间的向量。
+const sceneCompatible = (() => {
+  try { return nativeModule?.sceneVersion?.() === SCENE_VERSION; }
+  catch { return false; }
+})();
 
 export async function readPressure() {
   try { return (await nativeModule?.resourcePressure?.()) ?? 'unknown'; }
@@ -91,7 +98,7 @@ export async function prepareNativeVision(): Promise<VisionPrepareResult> {
     const result = await nativeModule.prepare();
     return {
       poseReady: Boolean(result.poseReady),
-      sceneReady: Boolean(result.sceneReady),
+      sceneReady: sceneCompatible && Boolean(result.sceneReady),
       message: result.message || (result.poseReady ? '姿势识别已就绪' : '姿势识别暂不可用'),
     };
   } catch {
@@ -108,6 +115,14 @@ export async function hasLite() {
 }
 
 export async function prepareRealtime(pose: boolean, scene: boolean, profile: PoseProfile = 'full') {
+  if (!sceneCompatible) {
+    const base = await prepareModules(pose, profile);
+    return { ...base, sceneReady: false, compositionReady: false, poseTowerReady: false };
+  }
+  return prepareModules(pose, profile, scene);
+}
+
+async function prepareModules(pose: boolean, profile: PoseProfile, scene = false) {
   if (Platform.OS === 'android') {
     if (!nativeModule?.prepareRealtime || !nativeModule.analyzeRgba) {
       throw new Error('当前原生包不支持内存帧，请更新安装包');
@@ -127,6 +142,7 @@ export async function prepareRealtime(pose: boolean, scene: boolean, profile: Po
 }
 
 export async function prepareScene() {
+  if (!sceneCompatible) return false;
   if (nativeModule?.prepareScene) return nativeModule.prepareScene();
   return (await prepareRealtime(false, true)).sceneReady;
 }
@@ -139,6 +155,7 @@ export async function analyzeRgba(
   pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean,
 ) {
   if (!nativeModule?.analyzeRgba) throw new Error('当前设备不支持内存帧');
+  scene = scene && sceneCompatible;
   const result = scene && !pose && nativeModule.analyzeSceneRgba
     ? await nativeModule.analyzeSceneRgba(pixels, width, height)
     : await nativeModule.analyzeRgba(pixels, width, height, pose, scene);
@@ -147,7 +164,7 @@ export async function analyzeRgba(
   const vector = result.scene?.embedding;
   return {
     pose: { ok: raw?.ok === true, poses, message: raw?.message ?? '' },
-    embedding: result.scene?.ok && vector && validScene(vector) ? Float32Array.from(vector) : null,
+    embedding: scene && result.scene?.ok && vector && validScene(vector) ? Float32Array.from(vector) : null,
     poseMs: result.poseMs,
     sceneMs: result.sceneMs,
   };
@@ -179,7 +196,7 @@ export async function detectPoseFromImage(imagePath: string): Promise<VisionPose
 }
 
 export async function encodeSceneFromImage(imagePath: string): Promise<VisionSceneResult> {
-  if (!nativeModule) {
+  if (!sceneCompatible || !nativeModule) {
     return { ok: false, embedding: null, message: '场景匹配暂不可用，可手动选模板' };
   }
   try {
@@ -220,7 +237,7 @@ export async function loadTrainedModelStatus(): Promise<{
   poseTowerReady: boolean;
   message: string;
 }> {
-  if (!nativeModule?.trainedModels) {
+  if (!sceneCompatible || !nativeModule?.trainedModels) {
     return {
       compositionReady: false,
       poseTowerReady: false,

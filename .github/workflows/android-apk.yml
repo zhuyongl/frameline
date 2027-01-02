@@ -72,7 +72,7 @@ jobs:
         with:
           path: |
             app/assets/models/pose_landmarker_full.task
-            app/assets/models/mobileclip_s0_vision.onnx
+            app/assets/models/tinyclip_8m_vision_int8.onnx
           key: android-models-${{ hashFiles('app/scripts/android-models.json') }}
       - name: Build and verify APK
         run: |

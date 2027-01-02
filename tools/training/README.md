@@ -1,10 +1,10 @@
 # 定格线 A/B 对照实验与 v1.5 训练入口
 
-本目录已有 A 构图打分与 B 场景到姿势双塔对照脚本。Phase 0 已加入来源量纲、同源分组和按组独立验证。v1.0 使用姿态/场景预训练模型与几何规则，[Phase 3.5](../../docs/MODEL_TRAINING.md#mobileclip) 补齐 iOS 离线检索，Phase 5 约定模型校验和数据授权，已取消 CACNet / GAIC 接入。无需运行本目录的训练即可交付 v1.0。
+本目录已有 A 构图打分与 B 场景到姿势双塔对照脚本。Phase 0 已加入来源量纲、同源分组和按组独立验证。v1.0 使用姿态/场景预训练模型与几何规则，[Phase 3.5](../../docs/MODEL_TRAINING.md#tinyclip) 补齐 iOS 离线检索，Phase 5 约定模型校验和数据授权，已取消 CACNet / GAIC 接入。无需运行本目录的训练即可交付 v1.0。
 
 **v1.5 阶段**　7 数据与标注 → 8 构图 → 9 推荐 → 10 导出与可选蒸馏 → 11 可选动作与偏好 → 12 同机验收。下方命令只对应已实现的 A/B 实验。完整设计见[训练手册](../../docs/MODEL_TRAINING.md#upgrade)与[开发计划](../../docs/ROADMAP.md#stage-7)。
 
-**没有把任何训练权重提交进仓库。** 如果手机里没有 `composition_head.onnx` / `pose_tower.onnx`，App 继续使用规则构图分。场景编码器可用时采用 MobileCLIP 点积检索，否则保留手选模板。
+**没有把任何训练权重提交进仓库。** 如果手机里没有 `composition_head.onnx` / `pose_tower.onnx`，App 继续使用规则构图分。场景编码器可用时采用 TinyCLIP 点积检索，否则保留手选模板。
 
 **v1.5 自研训练规划**：后续在 `tools/training/route_d/` 下建设构图建议框微调、个性化推荐与可选蒸馏管线。已有 A/B 模型与候选框构图模型的图像输入不兼容，模型文件版本和 App 发布号分别记录。
 
@@ -65,7 +65,7 @@ cafe/1.jpg,p4,g3,val,img3,s3,,leaning
 
 ## 路线 A：构图美学打分头
 
-当前脚本在 MobileCLIP-S0 的 512 维向量上训练 MLP。真实样本分支使用 Smooth L1，成对排序目前只在演示分支中启用。
+当前脚本在 TinyCLIP-8M INT8 的 512 维向量上训练 MLP。真实样本分支使用 Smooth L1，成对排序目前只在演示分支中启用。
 
 1. 下载 CADB 或自备打分照片，放到例如 `/content/cadb/images`。
 2. 准备 `filename,score` 两列与分组清单。原始 1～5 分指定 `--score-scale 1-5`，统一按 `(s-1)/4` 转换。已归一化则传 `--score-scale 0-1`。不同量纲分开编码。漏标和空分会提示并跳过，重名、非有限值或越界评分会报错。

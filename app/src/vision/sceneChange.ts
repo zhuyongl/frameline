@@ -14,9 +14,10 @@ export const INITIAL_SCENE_CHANGE_STATE: SceneChangeState = {
 };
 
 /** 低于该相似度并持续一段时间，才视为真正换了场景。 */
-export const SCENE_CHANGE_SIMILARITY = 0.78;
+// TinyCLIP 初值见 tools/verify_scene.py 的跨类别和同图扰动对照，待实拍校准。
+export const SCENE_CHANGE_SIMILARITY = 0.85;
 /** 相似度回到该值以上，取消尚未完成的换景判定。 */
-export const SCENE_STABLE_SIMILARITY = 0.86;
+export const SCENE_STABLE_SIMILARITY = 0.89;
 export const SCENE_CHANGE_HOLD_MS = 1500;
 export const SCENE_REFRESH_COOLDOWN_MS = 2500;
 export const SCENE_SAMPLE_MS = 1800;
@@ -48,7 +49,7 @@ export function stepSceneChange(
   state: SceneChangeState,
   input: SceneChangeInput,
 ): SceneChangeOutput {
-  if (input.mode !== 'auto' || input.similarity == null) {
+  if (input.mode !== 'auto' || input.similarity == null || !Number.isFinite(input.similarity)) {
     return { state: { ...state, pendingSince: null }, refresh: false };
   }
   if (!input.interruptible) {

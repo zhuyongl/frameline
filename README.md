@@ -6,9 +6,9 @@
 
 [核心亮点](#highlights) · [项目架构](#architecture) · [开发进度](#progress) · [快速开始](#quick-start) · [文档与图册](#docs)
 
-> **当前开发版本为 `1.0.0 (4)`。** 详见[构建和验证记录](docs/ROADMAP.md#build-4)。[Build 3](docs/ROADMAP.md#build-3) 已完成双端验包。真机、故障机退出原因和正式签名待验。
+> **当前开发版本为 `1.0.0 (5)`。** 详见[构建和验证记录](docs/ROADMAP.md#build-5)。[Build 3](docs/ROADMAP.md#build-3) 已完成双端验包。真机、故障机退出原因和正式签名待验。
 >
-> **分发限制**　MobileCLIP-S0 权重协议排除产品开发，Pexels 模板仍需核实具体用途。取得适用许可或完成资源替换前，暂停产品用途和公开分发。见[第三方声明](THIRD_PARTY_NOTICES.md)。
+> **分发检查**　Build 5 改用 TinyCLIP-8M INT8，双端随包保留 MIT 声明。Pexels 模板的实际使用范围仍待复核，见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 <a id="highlights"></a>
 
@@ -71,7 +71,7 @@ flowchart TD
 | 能力 | Android | iOS |
 | --- | --- | --- |
 | 人体姿态 | MediaPipe Pose Landmarker Full | 系统 Apple Vision |
-| 场景匹配 | Release 内置 MobileCLIP-S0，ONNX Runtime 推理，待真机验证 | 已接入同版 ONNX Runtime 和离线权重，[Phase 3.5](docs/ROADMAP.md#phase-3-5) 待双端同图实测 |
+| 场景匹配 | Release 内置 TinyCLIP-8M INT8，ONNX Runtime 推理，待真机验证 | 已接入同版 ONNX Runtime 和离线权重，[Phase 3.5](docs/ROADMAP.md#phase-3-5) 待双端同图实测 |
 | 构图建议 | v1.0 固定使用几何规则与参考叠影；AI 构图框留至 v1.5 路线 D | 同左 |
 | 实时分析 | 使用内存帧，推理图像长边最多 480 像素，省去预览截图和临时 JPEG | 已按需取帧，视觉推理仍经 JPEG 文件中转 |
 
@@ -89,7 +89,7 @@ flowchart TD
 | --- | --- |
 | [Phase 0～1](docs/ROADMAP.md#stage-0) | 已接入相机、分步引导、参考导入和持久保存。APK 与未签名 IPA 已构建校验，双端真机验收尚未完成。 |
 | **[Phase 2](docs/ROADMAP.md#stage-2) · 当前重点** | Android 已接入按需内存帧、姿态与场景分帧、分级限载及 A～G 对照。平放时停用立起口令，后摄俯拍可用双圆点。待定位退出原因，实测预览、延迟、内存和发热。 |
-| [Phase 3](docs/ROADMAP.md#stage-3) · P0 | 已接入点选跟踪、换方案与私人参考。复测 [iOS MobileCLIP-S0](docs/MODEL_TRAINING.md#mobileclip)，验证双端断网推荐、私人参考补算与 Top-3 一致性。 |
+| [Phase 3](docs/ROADMAP.md#stage-3) · P0 | 已接入点选跟踪、换方案与私人参考。复测 [iOS TinyCLIP-8M INT8](docs/MODEL_TRAINING.md#tinyclip)，验证双端断网推荐、私人参考补算与 Top-3 一致性。 |
 | [Phase 4](docs/ROADMAP.md#stage-4) · P0 | 已取消 CACNet / GAIC 端侧接入。完成四画幅规则构图验收，冻结裁决接口供 v1.5 路线 D 复用。 |
 | [Phase 5～6](docs/ROADMAP.md#stage-5) · P0 | 复核包体、推理和发热，演练损坏与回退。用最终包验收双端场景检索、构图决策、持续拍摄和保存恢复。 |
 | [Phase 7～12](docs/MODEL_TRAINING.md#training) · v1.5 | 训练构图与姿势推荐模型，按需蒸馏。用相同场景对比效果与端侧开销，验证通过后逐项替换，保留回退路径。 |
@@ -112,17 +112,17 @@ npm ci                 # 首次或依赖变更后执行
 npm run build:apk
 ```
 
-Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同目录有 `.apk.sha256`。默认内置离线 JS、MediaPipe Pose Landmarker Full 和 MobileCLIP-S0 视觉编码器，面向 ARM64 真机。默认用调试证书签名，仅供测试。
+Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同目录有 `.apk.sha256`。默认内置离线 JS、MediaPipe Pose Landmarker Full 和 TinyCLIP-8M INT8 视觉编码器，面向 ARM64 真机。默认用调试证书签名，仅供测试。
 
 云端在 **Actions → [Build Android APK](.github/workflows/android-apk.yml) → Run workflow** 选择 Release，下载并解压 `FrameLine-android-Release-apk`。本地与云端执行相同的模型、包内容和签名检查。
 
-普通包内置 Full 与 MobileCLIP。需要在同一台 Android 手机上比较 Lite、Full、IMAGE 和 VIDEO 时，按[诊断构建说明](app/README.md#diagnostic-build)生成额外内置 Lite 的测试包。
+普通包内置 Full 与 TinyCLIP。需要在同一台 Android 手机上比较 Lite、Full、IMAGE 和 VIDEO 时，按[诊断构建说明](app/README.md#diagnostic-build)生成额外内置 Lite 的测试包。
 
 真机调试见[手机端开发说明](app/README.md)。复测时区分 [Phase 1 云端基线](docs/ROADMAP.md#baseline)和 [Phase 2 本地修复包](docs/ROADMAP.md#android-build)，结果按构建分别填写。
 
 ### iOS 云端打包与自签
 
-从 Build 3 起，工作流会校验并打包 MobileCLIP-S0，Release 缺少模型或摘要不符会中止上传。详见[双端验包要求](app/README.md#model-release)。
+从 Build 5 起，工作流会校验并打包 TinyCLIP-8M INT8，Release 缺少模型或摘要不符会中止上传。详见[双端验包要求](app/README.md#model-release)。
 
 1. 确保[工作流](.github/workflows/ios-ipa.yml)及完整应用已在默认分支。进入 **Actions → Build Unsigned iOS IPA** 触发 Release，使用 macOS 26 与 Xcode 26.6。
 2. 下载 Artifact ZIP，将未签名 IPA 和校验文件一起解压到仓库根目录下的 `dist/ios/`，核对 `FrameLine-unsigned-Release.ipa` 的 SHA-256。
@@ -141,7 +141,7 @@ Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同�
 | 谁会使用，怎样完成一次拍摄 | [产品需求](docs/PRD.md) · [产品亮点](docs/PRD.md#highlights) · [典型场景](docs/PRD.md#scenarios) · [手机交互](docs/PRD.md#pages) |
 | 相机、推理和保存如何协作 | [系统整体架构图](docs/ARCHITECTURE.md#system-overview) · [帧处理流程](docs/ARCHITECTURE.md#pipeline) · [保存恢复](docs/ARCHITECTURE.md#capture) |
 | 已完成什么，下一步开发和验证什么 | [需求清单与开发计划](docs/ROADMAP.md) · [开发流程图](docs/ROADMAP.md#overview) · [功能状态](docs/ROADMAP.md#status) · [真机验收](docs/ROADMAP.md#acceptance) |
-| 如何选模型、准备数据和训练 | [模型手册](docs/MODEL_TRAINING.md) · [iOS 场景检索](docs/MODEL_TRAINING.md#mobileclip) · [v1.0 构图取舍](docs/MODEL_TRAINING.md#selection) · [自训练迭代图](docs/MODEL_TRAINING.md#training) · [Colab 操作](docs/MODEL_TRAINING.md#colab) |
+| 如何选模型、准备数据和训练 | [模型手册](docs/MODEL_TRAINING.md) · [iOS 场景检索](docs/MODEL_TRAINING.md#tinyclip) · [v1.0 构图取舍](docs/MODEL_TRAINING.md#selection) · [自训练迭代图](docs/MODEL_TRAINING.md#training) · [Colab 操作](docs/MODEL_TRAINING.md#colab) |
 
 ### 按图了解定格线
 

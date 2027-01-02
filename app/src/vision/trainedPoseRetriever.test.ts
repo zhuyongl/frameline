@@ -22,7 +22,7 @@ const templates = parseTemplateBundle(
 );
 
 describe('IPoseRetriever trained fallback', () => {
-  it('keeps MobileCLIP ranking when no two-tower weights are present', async () => {
+  it('keeps TinyCLIP ranking when no two-tower weights are present', async () => {
     const retriever = resolvePoseRetriever({
       templates,
       trainedReady: false,

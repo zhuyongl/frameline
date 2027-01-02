@@ -53,6 +53,7 @@ class FramelineVisionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("FramelineVision")
+    Function("sceneVersion") { "tinyclip-8m-int8:bbf8426b0e548881:rgb224-v1" }
 
     // 只读取本应用上一次退出的系统分类和资源计数，不读取堆栈、路径或画面。
     OnCreate {
@@ -166,7 +167,7 @@ class FramelineVisionModule : Module() {
     val context = appContext.reactContext ?: return false
     releaseInternal()
     val dir = File(context.filesDir, "frameline-models")
-    return listOf(POSE_FILENAME, CLIP_FILENAME, LITE_FILENAME).flatMap { listOf(it, "$it.part") }
+    return listOf(POSE_FILENAME, CLIP_FILENAME, LITE_FILENAME, "mobileclip_s0_vision.onnx").flatMap { listOf(it, "$it.part") }
       .map { File(dir, it) }.map { !it.exists() || it.delete() }.all { it }
   }
 
@@ -308,7 +309,7 @@ class FramelineVisionModule : Module() {
       if (frame == null) recycleQuietly(bitmap)
       bitmap = null
       // ByteBuffer 重载默认为 INT8，必须使用 FloatBuffer 匹配 pixel_values。
-      OnnxTensor.createTensor(ortEnv, tensorData.asFloatBuffer(), longArrayOf(1, 3, 256, 256)).use { tensor ->
+      OnnxTensor.createTensor(ortEnv, tensorData.asFloatBuffer(), longArrayOf(1, 3, 224, 224)).use { tensor ->
         ortSession!!.run(mapOf("pixel_values" to tensor), setOf("image_embeds")).use { outputs ->
           val raw = outputs[0].value
           val vector = flattenFloats(raw)
@@ -424,16 +425,16 @@ class FramelineVisionModule : Module() {
         val next = env.createSession(modelFile.absolutePath, options)
         candidate = next
         require(next.inputNames == setOf("pixel_values") && next.outputNames == setOf("image_embeds"))
-        val blank = java.nio.FloatBuffer.allocate(3 * 256 * 256)
-        OnnxTensor.createTensor(env, blank, longArrayOf(1, 3, 256, 256)).use { tensor ->
+        val blank = java.nio.FloatBuffer.allocate(3 * 224 * 224)
+        OnnxTensor.createTensor(env, blank, longArrayOf(1, 3, 224, 224)).use { tensor ->
           next.run(mapOf("pixel_values" to tensor)).use { result ->
             val raw = result[0].value
             require(raw is Array<*> && raw.size == 1 && raw[0] is FloatArray)
             val vector = l2Normalize(raw[0] as FloatArray)
             require(vector.size == 512 && vector.all { it.isFinite() } &&
-              kotlin.math.abs(vector[198] - 0.413929f) < 0.005f &&
-              kotlin.math.abs(vector[277] + 0.388604f) < 0.005f &&
-              kotlin.math.abs(vector[65] + 0.365451f) < 0.005f)
+              kotlin.math.abs(vector[230] + 0.482103f) < 0.035f &&
+              kotlin.math.abs(vector[502] - 0.307636f) < 0.035f &&
+              kotlin.math.abs(vector[160] - 0.125843f) < 0.035f)
           }
         }
       }
@@ -442,6 +443,8 @@ class FramelineVisionModule : Module() {
       ortSession = candidate
       candidate = null
       closeSession(previous)
+      // 仅删除已退役的缓存副本，不接触用户图片或私人索引。
+      runCatching { File(modelFile.parentFile, "mobileclip_s0_vision.onnx").delete() }
       true
     } catch (_: Throwable) {
       false
@@ -655,9 +658,9 @@ class FramelineVisionModule : Module() {
     private const val LITE_FILENAME = "pose_landmarker_lite.task"
     private const val LITE_SHA = "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
     private const val POSE_SHA = "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1"
-    private const val CLIP_SHA = "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
+    private const val CLIP_SHA = "bbf8426b0e548881dcfd9257030dd6139fceeeb4808994968b882ecc3ada291f"
     private const val POSE_FILENAME = "pose_landmarker_full.task"
-    private const val CLIP_FILENAME = "mobileclip_s0_vision.onnx"
+    private const val CLIP_FILENAME = "tinyclip_8m_vision_int8.onnx"
     private const val COMPOSITION_FILENAME = "composition_head.onnx"
     private const val POSE_TOWER_FILENAME = "pose_tower.onnx"
     private const val SCENE_PROJ_FILENAME = "scene_proj.onnx"
@@ -668,7 +671,7 @@ class FramelineVisionModule : Module() {
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task",
     )
     private val CLIP_URLS = listOf(
-      "https://huggingface.co/Xenova/mobileclip_s0/resolve/main/onnx/vision_model.onnx",
+      "https://huggingface.co/rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX/resolve/2cf4bbbf7a1e30e05f54b2cf1d5e4340bd1bb73d/onnx/vision_model_quantized.onnx",
     )
   }
 }
@@ -840,12 +843,12 @@ private fun downscaleIfNeeded(bitmap: Bitmap, maxSide: Int): Bitmap {
 }
 
 private fun clipTensor(bitmap: Bitmap): ByteBuffer {
-  val size = 256
+  val size = 224
   val width = bitmap.width
   val height = bitmap.height
-  val scale = size / min(width, height).toFloat()
-  val resizedW = max(size, Math.round(width * scale))
-  val resizedH = max(size, Math.round(height * scale))
+  val shortEdge = min(width, height)
+  val resizedW = max(size, width * size / shortEdge)
+  val resizedH = max(size, height * size / shortEdge)
   var scaled: Bitmap? = null
   var cropped: Bitmap? = null
   try {
@@ -860,9 +863,9 @@ private fun clipTensor(bitmap: Bitmap): ByteBuffer {
     val plane = size * size
     for (i in pixels.indices) {
       val color = pixels[i]
-      floats.put(i, ((color shr 16) and 0xFF) / 255f)
-      floats.put(plane + i, ((color shr 8) and 0xFF) / 255f)
-      floats.put(2 * plane + i, (color and 0xFF) / 255f)
+      floats.put(i, (((color shr 16) and 0xFF) / 255f - 0.48145466f) / 0.26862954f)
+      floats.put(plane + i, (((color shr 8) and 0xFF) / 255f - 0.4578275f) / 0.26130258f)
+      floats.put(2 * plane + i, ((color and 0xFF) / 255f - 0.40821073f) / 0.27577711f)
     }
     buffer.rewind()
     return buffer

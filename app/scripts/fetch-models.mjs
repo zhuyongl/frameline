@@ -52,13 +52,14 @@ async function ensureModel({ name, urls, sha256 }) {
 
 await mkdir(out, { recursive: true });
 if (process.argv.includes('--ios')) {
-  const scene = models.find(m => m.name === 'mobileclip_s0_vision.onnx');
+  const scene = models.find(m => m.task === 'scene');
   await ensureModel(scene);
   const dir = fileURLToPath(new URL('../modules/frameline-vision/ios/Resources/', import.meta.url));
   await mkdir(dir, { recursive: true });
   const target = join(dir, scene.name);
   await copyFile(join(out, scene.name), target);
   if (!await matches(target, scene.sha256)) throw new Error('iOS 场景模型复制失败');
+  await rm(join(dir, 'mobileclip_s0_vision.onnx'), { force: true });
 } else {
   for (const model of models) await ensureModel(model);
 }

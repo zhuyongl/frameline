@@ -161,7 +161,7 @@ export async function repairEmbeddings(cancelled: () => boolean) {
   for (const item of pending) {
     if (cancelled()) break;
     const result = await retryBusy(() => encodeSceneFromImage(item.overlayUri!)).catch(() => null);
-    if (result?.ok && result.embedding && !cancelled() && await completeEmbedding(item, result.embedding)) count++;
+    if (result?.ok && result.embedding && !cancelled() && await completeEmbedding(item, result.embedding, cancelled)) count++;
   }
   return count;
 }

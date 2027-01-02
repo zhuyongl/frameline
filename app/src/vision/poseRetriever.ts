@@ -1,3 +1,4 @@
+import { SCENE_VERSION } from '../storage/parseTemplates';
 import type {
   IPoseRetriever,
   PoseRetrievalHit,
@@ -53,7 +54,7 @@ export function rankTemplatesByScene(
   const pool = templates
     .filter((item): item is TemplateSpec & { bgEmbedding: Float32Array } =>
       item.mode === 'portrait' && !!item.poseSpec && !item.isHidden &&
-      !item.embeddingPending && !!item.bgEmbedding && item.bgEmbedding.length === sceneEmbedding.length);
+      item.embeddingVersion === SCENE_VERSION && !item.embeddingPending && !!item.bgEmbedding && item.bgEmbedding.length === sceneEmbedding.length);
   const scored = compatibleTemplates(pool, points)
     .map((template) => ({
       template,
@@ -63,9 +64,9 @@ export function rankTemplatesByScene(
   return scored.slice(0, Math.max(1, topK));
 }
 
-/** v1：MobileCLIP 场景向量点积召回 Top-K 姿势模板。 */
+/** v1：TinyCLIP 场景向量点积召回 Top-K 姿势模板。 */
 export class ScenePoseRetriever implements IPoseRetriever {
-  readonly modelId = 'mobileclip-s0-dot-v1';
+  readonly modelId = 'tinyclip-8m-int8-dot-v1';
 
   constructor(private readonly templates: TemplateSpec[]) {}
 

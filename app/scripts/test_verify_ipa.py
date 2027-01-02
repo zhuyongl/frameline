@@ -8,6 +8,7 @@ import unittest
 import zipfile
 
 from verify_ipa import SCENE, verify
+from scene_notice import NOTICE
 
 
 class IPACheck(unittest.TestCase):
@@ -16,7 +17,7 @@ class IPACheck(unittest.TestCase):
         fake.start()
         self.addCleanup(fake.stop)
 
-    def package(self, *, bundle=True, binary=True, scene=b"model", extra=None, runtime=True, **fields):
+    def package(self, *, bundle=True, binary=True, scene=b"model", extra=None, runtime=True, license_file=True, **fields):
         info = dict(CFBundleIdentifier="com.frameline.app", CFBundlePackageType="APPL",
                     CFBundleExecutable="app", CFBundleSupportedPlatforms=["iPhoneOS"],
                     NSCameraUsageDescription="camera", NSPhotoLibraryUsageDescription="import",
@@ -29,6 +30,8 @@ class IPACheck(unittest.TestCase):
                 archive.writestr("Payload/app.app/app", b"ORTSession ORTValue ORTEnv" if runtime else b"binary")
             if bundle:
                 archive.writestr("Payload/app.app/main.jsbundle", b"bundle")
+            if license_file:
+                archive.writestr("Payload/app.app/" + NOTICE.name, NOTICE.read_bytes())
             if scene is not None:
                 archive.writestr("Payload/app.app/" + SCENE["name"], scene)
             if extra:
@@ -53,7 +56,7 @@ class IPACheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ONNX Runtime"):
             verify(self.package(runtime=False), "Release")
         verify(self.package(scene=None), "Debug")
-        for args in (dict(scene=None), dict(scene=b"bad"), dict(extra="experimental.onnx"),
+        for args in (dict(license_file=False), dict(scene=None), dict(scene=b"bad"), dict(extra="experimental.onnx"),
                      dict(extra="other.mlmodelc/weights/weight.bin"), dict(extra="nested/" + SCENE["name"])):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 verify(self.package(**args), "Release")

@@ -110,22 +110,24 @@ def resolve_clip_model(explicit: Path | None, cache_dir: Path, download: bool) -
     if explicit is not None:
         if not explicit.exists():
             raise FileNotFoundError(f"找不到 CLIP 模型: {explicit}")
+        if sha256_file(explicit) != CLIP_MODEL_SHA256:
+            raise ValueError("TinyCLIP 模型 SHA-256 不符")
         return explicit
     cached = cache_dir / CLIP_MODEL_FILENAME
     if cached.exists():
         if sha256_file(cached) == CLIP_MODEL_SHA256:
             return cached
-        print("  警告: 缓存的 MobileCLIP-S0 校验和不匹配，重新下载。")
+        print("  警告: 缓存的 TinyCLIP-8M INT8 校验和不匹配，重新下载。")
         cached.unlink()
     if not download:
         raise FileNotFoundError(
-            "未找到 MobileCLIP-S0 ONNX。请去掉 --no-download-models，或通过 --clip-model 指定文件。"
+            "未找到 TinyCLIP-8M INT8 ONNX。请去掉 --no-download-models，或通过 --clip-model 指定文件。"
         )
     return ensure_model(
         cached,
         CLIP_MODEL_URLS,
         expected_sha256=CLIP_MODEL_SHA256,
-        label="MobileCLIP-S0 vision encoder",
+        label="TinyCLIP-8M INT8 vision encoder",
     )
 
 

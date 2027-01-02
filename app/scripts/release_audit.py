@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlparse
 
 from build_android import APP, file_hash
+from scene_notice import NOTICE
 
 
 def read(path):
@@ -40,6 +41,12 @@ def audit():
     check_photos(source["photos"], read("assets/templates/templates.json"), APP / "assets/templates")
     models = read("scripts/android-models.json")
     blockers = []
+    scene = next(model for model in models if model["task"] == "scene")
+    if "Copyright (c) Microsoft Corporation" not in NOTICE.read_text("utf8"):
+        raise ValueError("Missing TinyCLIP copyright")
+    if (read("assets/templates/manifest.json").get("embeddingVersion") != scene["version"] or
+            any(t.get("embeddingVersion") != scene["version"] for t in read("assets/templates/templates.json"))):
+        raise ValueError("Incompatible scene index")
     for model in models:
         if not re.fullmatch("[a-f0-9]{64}", model["sha256"]) or not model["licenseUrl"].startswith("https://"):
             raise ValueError("Incomplete model inventory")
@@ -61,7 +68,7 @@ def audit():
 def notices(directory, result):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "inventory.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", "utf8")
-    files = [APP / "modules/frameline-vision/LICENSE", APP.parent / "LICENSE",
+    files = [NOTICE, APP / "modules/frameline-vision/LICENSE", APP.parent / "LICENSE",
              APP / "assets/templates/attribution.json", APP.parent / "THIRD_PARTY_NOTICES.md"]
     for name in ("LICENSE", "ThirdPartyNotices.txt"):
         path = APP / ".cache/ios-ort/onnxruntime-c" / name

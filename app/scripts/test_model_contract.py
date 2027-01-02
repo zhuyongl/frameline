@@ -20,7 +20,16 @@ class ModelContractTest(unittest.TestCase):
         scene = next(item for item in registry if item["task"] == "scene")
         self.assertIn(scene["sha256"][:16], scene["version"])
         self.assertIn(scene["version"], (app / "src/storage/parseTemplates.ts").read_text("utf8"))
+        constants = (app.parent / "tools/template_builder/constants.py").read_text("utf8")
+        for field in ("version", "name", "sha256"):
+            self.assertIn(scene[field], constants)
         for source in [swift, kotlin]:
+            self.assertIn(scene["version"], source)
+            self.assertIn("1, 3, 224, 224", source)
+            self.assertIn(scene["name"].split(".")[0], source)
+            for value in scene["mean"] + scene["std"]:
+                self.assertIn(str(value), source)
+                self.assertIn(str(value), constants)
             self.assertIn('"pixel_values"', source)
             self.assertIn('"image_embeds"', source)
             for index, expected in scene["probe"]["normalized"].items():

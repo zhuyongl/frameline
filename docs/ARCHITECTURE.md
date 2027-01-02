@@ -45,7 +45,7 @@ flowchart TD
 | 当前可复用 | React Native 0.88 + Expo 58 + VisionCamera v5 + Skia、曝光/手势、28 张内置模板、相册导入、Android MediaPipe + ONNX、iOS Apple Vision |
 | Phase 0～1 | 已有权限、持久保存、统一调度、参考副本和双端构建。基线 Android 取预览快照，Phase 2 工作区已改为内存帧，iOS 帧输出仍有 JPEG 中转 |
 | [Phase 2 实时重构](ROADMAP.md#stage-2) | P0 分离预览、分析和辅助绘制，Android 内存帧，双端分级降载与量化实测。iOS 直接像素缓冲为 P1 |
-| Phase 3～4 | 主体跟踪、模板、导入和补算已有实现。Build 3 已接入 iOS MobileCLIP-S0（ONNX Runtime 1.24.3），已通过原生验包。Build 4 已冻结 `IFramingEvaluator`，四画幅规则构图待实拍（已取消 CACNet / GAIC） |
+| Phase 3～4 | 主体跟踪、模板、导入和补算已有实现。Build 5 双端使用 TinyCLIP-8M INT8（ONNX Runtime 1.24.3）。Build 4 已冻结 `IFramingEvaluator`，四画幅规则构图待实拍（已取消 CACNet / GAIC） |
 | Phase 5～6 | 校验替换接口和回滚，双端离线、持续取景、保存对账及开源发布 |
 | v1.5 · Phase 7～12 | 训练构图与推荐模型，导出后按任务、平台、场景逐项替换，姿态仍复用成熟实现 |
 
@@ -334,7 +334,7 @@ sequenceDiagram
 1. 调度器通过[单帧请求](../app/src/vision/frameRequest.ts)发布编号，同时最多等待一张图。相机线程未收到请求时直接释放帧。每个原始 Frame 在 finally 中释放一次。
 2. 收到请求时，同步用 HybridFrameConverter 渲染独立的 Nitro Image，交给 RN 线程。原始 Frame 不跨线程。请求超时为 1.2 秒，取消或过期的图像副本立即释放。可见区域按预览 cover 裁剪，核对横竖屏方向和边缘人物位置。
 3. 亮度采用缩小图。需要姿态或场景时写一张临时 JPEG，沿用 Swift 文件接口。Apple Vision 关键点映射到 33 点，近似点不能视为独立测量。分析结束清理临时文件、释放图像副本。将来评估直接处理像素缓冲。
-4. `prepareRealtime` 与 `prepareScene` 按需分别准备 Apple Vision 和场景编码。Build 3 使用主包 `mobileclip_s0_vision.onnx`，创建会话前校验 SHA-256。Build 4 检查输入输出名，运行全零 FP32 张量，校验 512 维归一化向量三个分量后才启用。模型失效时保留手选和系统姿态。
+4. `prepareRealtime` 与 `prepareScene` 按需分别准备 Apple Vision 和场景编码。Build 5 使用主包 `tinyclip_8m_vision_int8.onnx`，创建会话前校验 SHA-256。检查输入输出名，运行全零 FP32 张量，校验 512 维归一化向量三个分量后才启用。模型失效时保留手选和系统姿态。
 5. 真机目标为每秒 3～5 个有效新样本，记录采集、转换、JPEG、推理耗时与跳帧。对比切画幅、开关辅助、后台恢复后的内存和温升。Android `lite` 与 `full` 姿态对照见 [Phase 2.5](ROADMAP.md#p25)，单图导入可保留 `full`。
 
 <a id="pipeline"></a>
@@ -384,7 +384,7 @@ flowchart TD
 1. **流配置**　保留原生 Preview 和 Photo Output。分析流优先试 YUV、VGA 级分辨率、忙时丢帧，实测设备实际协商到的尺寸、帧率和视场。先验证三路输出共存，不改变成片分辨率来换分析速度。切换焦段、旋转和画幅后复核。
 2. **消费协议**　调度器按需签发一个请求，帧回调只取到期的新帧。原生工作线程最多一个分析任务在途，不排图像队列。未被选中的帧马上归还。需要跨线程时只交接有明确所有权的引用或一次受控的缓冲区复制。禁止将完整图像跨 JS 桥传递。
 3. **资源生命周期**　回调持有的原始帧在 finally 中归还一次。若推理持有独立数据，推理结束或取消后才回收。超时使结果失效，不能提前回收仍在读的缓冲区或将仍在执行的任务标成空闲。切后台先停发请求，再排空、取消并释放会话。加活跃数、峰值、重复释放和未归还计数。
-4. **预处理**　能读 Y 平面时直接分区抽样亮度，核对行跨度、像素跨度及亮度范围。按需旋正、裁剪、缩放和颜色转换，复用同帧统计。MediaPipe 与 MobileCLIP 可共享原始有效区域，各自按输入协议预处理。先测带一次复制的安全实现，再决定是否继续消除复制。
+4. **预处理**　能读 Y 平面时直接分区抽样亮度，核对行跨度、像素跨度及亮度范围。按需旋正、裁剪、缩放和颜色转换，复用同帧统计。MediaPipe 与 TinyCLIP 可共享原始有效区域，各自按输入协议预处理。先测带一次复制的安全实现，再决定是否继续消除复制。
 5. **映射**　保留传感器尺寸、旋转、有效裁剪、缩放和镜像信息。按[统一坐标约定](#coordinates)做正反变换。四画幅 × 横竖屏 × 可用焦段，用边角标记、左右手及点击点比对预览和成片。参考图翻转不改变真实传感器坐标。
 6. **切换**　先让新旧路径在不同测试轮次分析同一组固定样本，再单独启用新路径。Android 正常实时链路不再调用 `takeSnapshot()`、写临时 JPEG 或重新解码。保留相册导入的文件接口。必要时只在诊断包保留旧路径，不同时跑两套推理。
 7. **不支持的设备**　分析流绑定失败先降分析分辨率或简化输出，限制重建次数。仍失败则移除分析流，优先恢复普通拍照、手选参考和可用的传感器辅助。不能循环重建相机或暗中恢复高频截图。基础拍摄回退成功与实时识别验收分开记。
@@ -442,7 +442,7 @@ flowchart TD
 ### 3.2 统一图像坐标约定
 
 1. 每帧附带原始宽高、旋正角度、有效画幅裁剪区、预览显示尺寸与单调时间戳，建立 `传感器 ↔ 有效画面 ↔ 预览 ↔ 模型输入` 的单一变换函数。
-2. **预处理按模型区分**。MobileCLIP 保持短边 256 等比缩放与中心裁剪，不与构图模型共用输入。v1.0 构图直接使用关键点与几何规则；v1.5 路线 D 采用自己的有效画面预处理（先对照 256 短边 RGB 与可选掩码通道），调整等比缩放或补边时同步核对锚点、特征层尺寸和输出，详见[训练手册](MODEL_TRAINING.md#contract)。
+2. **预处理按模型区分**。TinyCLIP 按短边 224 等比缩放、中心裁剪并按通道标准化，不与构图模型共用输入。v1.0 构图直接使用关键点与几何规则；v1.5 路线 D 采用自己的有效画面预处理（先对照 256 短边 RGB 与可选掩码通道），调整等比缩放或补边时同步核对锚点、特征层尺寸和输出，详见[训练手册](MODEL_TRAINING.md#contract)。
 3. 点击从预览反算到有效画面（忽略黑边与工具栏），预测建议框按实际缩放映射回预览，最后用实拍边角标定图确认预览与成片视场一致。
 
 <a id="scene-runtime"></a>
@@ -453,9 +453,9 @@ flowchart TD
 
 | 边界 | v1.0 验收要求 | 故障与并发处理 |
 | --- | --- | --- |
-| 资源与版本 | 每端清单标记任务、源权重指纹、转换产物摘要、输入输出名、精度、预处理版本与特征空间 ID。不同格式只在[同图验证](MODEL_TRAINING.md#mobileclip)通过后共用空间 ID | 启动时不依赖网络。安装包源文件与编译缓存分开验证，缓存按版本重建。缺文件、损坏、不兼容分别上报 |
+| 资源与版本 | 每端清单标记任务、源权重指纹、转换产物摘要、输入输出名、精度、预处理版本与特征空间 ID。不同格式只在[同图验证](MODEL_TRAINING.md#tinyclip)通过后共用空间 ID | 启动时不依赖网络。安装包源文件与编译缓存分开验证，缓存按版本重建。缺文件、损坏、不兼容分别上报 |
 | 原生准备 | iOS 使用按需准备接口，首帧和首次 Apple Vision 姿态不等待场景模型。后台异步编译、加载和预热，按版本复用一个实例。按配置绑定具名输入和视觉投影输出 | 并发请求合并，编译期间不持有姿态锁。失败退避、手动重试，退出或换版本后丢弃旧回调。系统姿态和保存继续运行 |
-| 实时检索 | 人像自动模式、稳定、无手选或参考锁时低频编码。先做同帧方向与颜色校验，按 256 中心裁剪协议得到 512 维单位向量。复用现有模板过滤和换景滞回 | 使用会话、版本、帧号与年龄检查，拒绝全零、非有限和长度错误的结果。过期或换景后不得沿用旧推荐。倒计时、拍照、热降级时让出算力 |
+| 实时检索 | 人像自动模式、稳定、无手选或参考锁时低频编码。先做同帧方向与颜色校验，按 224 中心裁剪与 RGB 标准化协议得到 512 维单位向量。复用现有模板过滤和换景滞回 | 使用会话、版本、帧号与年龄检查，拒绝全零、非有限和长度错误的结果。过期或换景后不得沿用旧推荐。倒计时、拍照、热降级时让出算力 |
 | 私人参考 | [导入与补算](../app/src/import/processPhoto.ts)复用相同编码器和版本。内置模板由[离线工具](../tools/template_builder/embed.py)生成同空间索引。旧条目无向量、版本未知或不兼容时先标为待补算 | 暂存新索引并校验，提交前复查条目 ID、副本版本和取消状态。只检索兼容条目。补算中断后可继续，删除不复活，清缓存不删私人副本 |
 | 能力状态 | 分开报告姿态、场景和构图的未请求、准备中、就绪、暂停、缺失与错误。记录真正执行的后端、耗时、有效候选数和回退原因 | 无向量时标明按景别备选或手选。调试记录默认不存照片、私人向量和路径。打包验证与真机验收见[发布要求](../app/README.md#model-release) |
 
@@ -465,7 +465,7 @@ flowchart TD
 
 [现有离线裁决](../app/src/vision/framingEvaluation.ts)已定义基础类型并检查几何与时效，目前有合成输入测试。**v1.0 已取消 CACNet / GAIC 预训练模型移植，固定采用几何规则；下列空间构图接口冻结保留给 v1.5 路线 D。**
 
-**调度与输出边界**　未来接入 v1.5 构图模型时，为图像构图新增独立就绪状态、开关与任务；输入为旋正的完整有效画面和目标比例，不复用 MobileCLIP 的中心裁剪或 512 维向量，也不走旧 `scoreComposition` 打分头。原生适配器返回候选来源、归一化框和可比分数，共同裁决层按版本、主体保护和时效输出决策；开关关闭、参考锁定或热降级时撤销建议，详见[构图取舍](MODEL_TRAINING.md#selection)与[替换门槛](MODEL_TRAINING.md#evaluation)。
+**调度与输出边界**　未来接入 v1.5 构图模型时，为图像构图新增独立就绪状态、开关与任务；输入为旋正的完整有效画面和目标比例，不复用 TinyCLIP 的中心裁剪或 512 维向量，也不走旧 `scoreComposition` 打分头。原生适配器返回候选来源、归一化框和可比分数，共同裁决层按版本、主体保护和时效输出决策；开关关闭、参考锁定或热降级时撤销建议，详见[构图取舍](MODEL_TRAINING.md#selection)与[替换门槛](MODEL_TRAINING.md#evaluation)。
 
 | 路径 | 状态与适配边界 | 回退策略 |
 | --- | --- | --- |
@@ -648,7 +648,7 @@ flowchart TD
 
 ### 双端模型部署架构图
 
-Android 普通包内置 Full 与 MobileCLIP。诊断包可额外内置 Lite。Android 在 SHA-256 校验通过后才替换私有模型文件，旧 A/B 头只进入 Debug 专用资源目录，Release 验包时拒绝模型目录的清单外文件。Build 3 的 iOS 使用系统姿态和与 Android 同源的场景模型。构图统一使用几何规则，AI 构图框留至 v1.5 路线 D。
+Android 普通包内置 Full 与 TinyCLIP。诊断包可额外内置 Lite。Android 在 SHA-256 校验通过后才替换私有模型文件，旧 A/B 头只进入 Debug 专用资源目录，Release 验包时拒绝模型目录的清单外文件。Build 5 的 iOS 使用系统姿态和与 Android 同源的场景模型。构图统一使用几何规则，AI 构图框留至 v1.5 路线 D。
 
 ```mermaid
 flowchart TD
@@ -656,9 +656,9 @@ flowchart TD
     Task --> A["Android · Kotlin<br/>限尺寸 RGBA 内存帧"]
     Task --> I["iOS · Swift<br/>临时 JPEG，处理后清理"]
     A --> AP["MediaPipe Pose<br/>Full 姿态模型"]
-    A --> AS["ONNX Runtime<br/>MobileCLIP-S0"]
+    A --> AS["ONNX Runtime<br/>TinyCLIP-8M INT8"]
     I --> IP["Apple Vision<br/>系统人体姿态检测"]
-    I --> IS["MobileCLIP-S0<br/>ONNX Runtime"]
+    I --> IS["TinyCLIP-8M INT8<br/>ONNX Runtime"]
     Task --> Rules["几何规则构图<br/>v1.0 固定路径"]
     Task -.->|v1.5 路线 D| Crop["自研轻量构图模型<br/>通过同机验收后启用"]
     AP --> Pose["姿态观测<br/>统一关键点与可测性"]
@@ -688,10 +688,10 @@ v1.0 使用现成姿态/场景模型与几何规则，按平台验证每一项�
 | 能力 | Android（主力开发端） | iOS（GitHub Actions + Sideloadly 自签） | 失败回退 |
 | --- | --- | --- | --- |
 | 实时姿态 | MediaPipe full 基线，实时 lite 通过后可选 | Apple Vision `VNDetectHumanBodyPoseRequest`（标注近似点，只比对共同可见关节） | 仅做构图与原图叠影 |
-| 场景检索（3.5 P0） | ONNX Runtime（`mobileclip_s0_vision.onnx`） | ONNX Runtime 1.24.3，同一份权重与模板，待同图实测 | 按景别备选或手选，缺失时阻塞正式发布 |
+| 场景检索（3.5 P0） | ONNX Runtime（`tinyclip_8m_vision_int8.onnx`） | ONNX Runtime 1.24.3，同一份权重与模板，待同图实测 | 按景别备选或手选，缺失时阻塞正式发布 |
 | 构图增强 | v1.0 固定使用几何规则（已取消 CACNet / GAIC）；v1.5 路线 D 按双端同机对比启用 | 同左 | 固定保留几何规则 |
 | 实时帧 | Frame Output 与 Worklets，限尺寸 RGBA 内存帧，原生直读待验证 | Frame Output 与 Worklets 必需 | 暂停识别，保留普通拍照 |
 
-- **Android ARM64 测试包（Phase 1）** 由本地和 [android-apk.yml](../.github/workflows/android-apk.yml) 共用 [构建脚本](../app/scripts/build_android.py)。[清单](../app/scripts/android-models.json)固定 MediaPipe Pose Full 与 MobileCLIP-S0 视觉模型哈希。下载缓存、Expo 生成资源与成品内的 `assets/frameline-models/` 三处必须一致。Release 还要包含 JS、MediaPipe 和 ONNX Runtime 原生库。[R8 保留规则](../app/modules/frameline-vision/android/consumer-rules.pro)保护 ONNX Runtime 通过 JNI 访问的类和成员。校验签名和包名后输出到 `dist/android/`，调试证书仅供内部验证。详见[打包手册](../app/README.md#android-apk)。
+- **Android ARM64 测试包（Phase 1）** 由本地和 [android-apk.yml](../.github/workflows/android-apk.yml) 共用 [构建脚本](../app/scripts/build_android.py)。[清单](../app/scripts/android-models.json)固定 MediaPipe Pose Full 与 TinyCLIP-8M INT8 视觉模型哈希。下载缓存、Expo 生成资源与成品内的 `assets/frameline-models/` 三处必须一致。Release 还要包含 JS、MediaPipe 和 ONNX Runtime 原生库。[R8 保留规则](../app/modules/frameline-vision/android/consumer-rules.pro)保护 ONNX Runtime 通过 JNI 访问的类和成员。校验签名和包名后输出到 `dist/android/`，调试证书仅供内部验证。详见[打包手册](../app/README.md#android-apk)。
 - **iOS 无签名 IPA 冒烟测试（Phase 1）** 通过 [ios-ipa.yml](../.github/workflows/ios-ipa.yml) 在 `macos-26`、Xcode 26.6 Runner 生成无签名 Release IPA。下载后将原件与校验文件放到 `dist/ios/`，按[打包手册](../app/README.md#ios-ipa)核对摘要，再用 Windows 上的 Sideloadly 自签安装，验证 RN 0.88、Expo 58、VisionCamera v5 组合下的 Pod、Nitro 和 Skia 链接与启动。构建和真机验证分别记录在[验收清单](ROADMAP.md#acceptance)中。
 - iOS 已移除无效的 MediaPipe 下载。Apple Vision 的近似点需标注来源，无场景模型时验证手动参考。Phase 6 以最终构建重新执行双端[发布清单](ROADMAP.md#release)。

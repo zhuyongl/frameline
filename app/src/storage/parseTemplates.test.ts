@@ -53,6 +53,17 @@ describe('builtin portrait templates', () => {
     assert.deepEqual(rankTemplatesByScene([manual], template.bgEmbedding, 3), []);
   });
 
+  it('never ranks unknown encoders even with a matching dimension', () => {
+    const first = templates[0]!;
+    const old = { ...first, embeddingVersion: undefined };
+    assert.throws(() => parseTemplateSpec(serializeTemplateSpec(old)), /版本/);
+    const legacy = parseTemplateSpec(serializeTemplateSpec({ ...old, source: 'user', id: 'offline-pack-01' }));
+    assert.equal(legacy.bgEmbedding, null);
+    assert.equal(legacy.embeddingPending, true);
+    assert.ok(legacy.poseSpec);
+    assert.deepEqual(rankTemplatesByScene([old, legacy], first.bgEmbedding!, 3), []);
+  });
+
   it('groups templates into the four shooting scenes', () => {
     const counts = { street: 0, outdoor: 0, cafe: 0, night: 0 };
     for (const template of templates) {

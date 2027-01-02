@@ -8,6 +8,7 @@ from unittest.mock import patch
 import zipfile
 
 import build_android as android
+from scene_notice import NOTICE
 
 
 class AndroidArchiveTest(unittest.TestCase):
@@ -28,6 +29,7 @@ class AndroidArchiveTest(unittest.TestCase):
             "manifest/AndroidManifest.xml" if bundle else "AndroidManifest.xml": b"manifest",
             "dex/classes.dex" if bundle else "classes.dex": b"Lai/onnxruntime/OnnxTensor;Lai/onnxruntime/NodeInfo;",
             "assets/index.android.bundle": b"js",
+            "assets/" + NOTICE.name: NOTICE.read_bytes(),
             "lib/arm64-v8a/libmediapipe_tasks_vision_jni.so": b"jni",
             "lib/arm64-v8a/libonnxruntime.so": b"runtime",
             "lib/arm64-v8a/libonnxruntime4j_jni.so": b"jni",
@@ -77,6 +79,11 @@ class AndroidArchiveTest(unittest.TestCase):
             android.verify_archive(path, "debug")
             with self.assertRaisesRegex(ValueError, "pose_tower"):
                 android.verify_archive(path, "release")
+
+    def test_missing_license(self):
+        for bundle in (False, True):
+            with self.assertRaisesRegex(ValueError, "license"):
+                android.verify_archive(self.package(bundle=bundle, omit="assets/" + NOTICE.name), "release")
 
     def test_missing_runtime(self):
         with self.assertRaisesRegex(KeyError, "libonnxruntime.so"):

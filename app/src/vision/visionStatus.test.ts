@@ -33,7 +33,7 @@ describe('vision status presentation (G02)', () => {
       consecutiveFailures: 0,
     });
     assert.equal(summary.poseEngineName, 'Apple Vision');
-    assert.equal(summary.sceneEngineName, 'MobileCLIP (ONNX)');
+    assert.equal(summary.sceneEngineName, 'TinyCLIP-8M (INT8)');
     assert.equal(summary.poseStatusText, '已就绪（当前已暂停采样）');
     assert.equal(summary.sceneStatusText, '暂不可用（支持手动选模板）');
     assert.equal(summary.summaryState, 'paused');

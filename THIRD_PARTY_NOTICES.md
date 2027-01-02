@@ -6,13 +6,13 @@
 
 | 资源 | 依据与处理 |
 | --- | --- |
-| MobileCLIP-S0 | [Apple 权重协议](https://huggingface.co/apple/MobileCLIP-S0/blob/main/LICENSE) 与 [LICENSE_MODELS](https://github.com/apple-aiml-research/ml-mobileclip/blob/main/LICENSE_MODELS) 将模型及其派生版本限定于非商业科研，明确排除产品开发。仓库采用 [Xenova ONNX 转换版本](https://huggingface.co/Xenova/mobileclip_s0/tree/757d59c9c6870a76a4b0306f05f5061bca15c39f)。转换格式不提供额外许可。当前没有可核实的产品授权。取得覆盖开发、转换和分发的授权或更换编码器前，暂停产品用途与公开分发。研究范围内的再分发也须遵守附协议、署名及变更说明等条件。 |
+| TinyCLIP-8M/16 INT8 | [作者权重卡](https://huggingface.co/wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M)标注 MIT。[微软上游许可](https://github.com/microsoft/Cream/blob/main/TinyCLIP/LICENSE)及相关声明已保留在 [TinyCLIP-LICENSE.txt](app/modules/frameline-vision/ios/Resources/TinyCLIP-LICENSE.txt)。Android、iOS 验包检查该文本。采用[固定视觉文件](https://huggingface.co/rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX/tree/2cf4bbbf7a1e30e05f54b2cf1d5e4340bd1bb73d/onnx)，从[同源量化图](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX/tree/9463a9c508a344c837ffefe9d724f3827bf2dc79/onnx)提取的视觉子图与该文件逐字节一致。详见[校验信息](app/scripts/android-models.json)。 |
 | MediaPipe Pose Landmarker Full float16/1 | [MediaPipe LICENSE](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE) 与上游 [#6355](https://github.com/google-ai-edge/mediapipe/issues/6355)、[#6438](https://github.com/google-ai-edge/mediapipe/issues/6438) 给出 Apache-2.0 及模型分发依据。后者所列 SHA-256 与项目 Full 完全一致。保留 Apache-2.0、版权及适用 NOTICE。Lite 仅用于诊断，不随普通包交付。 |
 | Android 原生依赖 | [MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe) 0.10.21 和 [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/v1.24.3/LICENSE) 1.24.3。交付须核对 Gradle 解析的传递依赖声明。 |
 | iOS | 姿态能力来自系统 Apple Vision。ONNX Runtime 1.24.3 使用微软发行包与同版本 ObjC 接口。[准备脚本](app/scripts/prepare_ios_runtime.py) 提取 MIT 许可和 ThirdPartyNotices.txt，最终交付须核实 Pods 及相关声明。 |
 | JS 与本地模块 | [锁文件](app/package-lock.json) 固定 Expo、React Native、Skia、VisionCamera 等版本。[本地 Expo 模块](app/modules/frameline-vision/LICENSE) 保留 MIT 声明。下方脚本列出非开发 npm 依赖，并从已安装目录收集许可文本。 |
 
-更换场景模型时同步更新[清单](app/scripts/android-models.json)、原生摘要与试跑、输入输出约定、索引版本和桌面对照。以可用授权素材重建内置向量，旧私人向量隔离，用户可手动补算。保留手动选图与规则构图。
+Build 5 移除 MobileCLIP-S0 运行依赖，不使用旧权重或检索索引作为回退。旧版权重仍适用 [Apple 原许可](https://huggingface.co/apple/MobileCLIP-S0/blob/main/LICENSE)。若编码器不可用，保留规则构图、手动选图与叠影。
 
 ## 模板
 

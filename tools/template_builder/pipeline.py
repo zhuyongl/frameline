@@ -6,8 +6,8 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
-from .constants import SCENE_TAGS
-from .embed import MobileClipEncoder
+from .constants import SCENE_TAGS, SCENE_VERSION
+from .embed import TinyClipEncoder
 from .export import emit_bundle, write_json
 from .geometry import infer_framing, infer_posture, pose_is_plausible
 from .images import list_image_paths, load_image, write_thumbnail
@@ -133,7 +133,7 @@ def run_pipeline(args: Namespace) -> int:
             print(f"  将处理 {path.relative_to(input_dir)}")
         log_stage(2, "检测人数并按 0 / 1 / >1 人分流（dry-run 跳过推理）")
         log_stage(3, "提取 33 关键点并平滑 SVG 虚线轮廓（dry-run 跳过推理）")
-        log_stage(4, "提取 512d MobileCLIP 向量（dry-run 跳过推理）")
+        log_stage(4, "提取 512d TinyCLIP 向量（dry-run 跳过推理）")
         log_stage(5, f"写出 {args.format} 模板包到 {output_dir}（dry-run 不写盘）")
         return 0
 
@@ -162,13 +162,13 @@ def run_pipeline(args: Namespace) -> int:
 
     log_stage(2, "检测人数并按 0 / 1 / >1 人分流")
     log_stage(3, "提取 33 关键点并平滑 SVG 虚线轮廓")
-    log_stage(4, "提取 512d MobileCLIP 向量")
+    log_stage(4, "提取 512d TinyCLIP 向量")
 
     with PoseLandmarkerEngine(
         pose_model,
         num_poses=args.num_poses,
         min_confidence=args.min_confidence,
-    ) as pose_engine, MobileClipEncoder(
+    ) as pose_engine, TinyClipEncoder(
         clip_model
     ) as clip_encoder:
         for image in images:
@@ -232,7 +232,8 @@ def run_pipeline(args: Namespace) -> int:
     extra_manifest = {
         "source": args.source,
         "poseModel": "mediapipe-pose-landmarker-full",
-        "embeddingModel": "mobileclip-s0-vision-onnx",
+        "embeddingVersion": SCENE_VERSION,
+        "embeddingModel": "tinyclip-8m-int8-vision-onnx",
         "numPoses": args.num_poses,
         "primaryStrategy": args.primary_strategy,
         "zeroPersonPolicy": args.zero_person,
@@ -240,7 +241,7 @@ def run_pipeline(args: Namespace) -> int:
         "sceneCounts": scene_counts,
         "skipped": skipped,
         "realPoseLandmarks": True,
-        "realMobileClipEmbeddings": True,
+        "realTinyClipEmbeddings": True,
     }
     emit_bundle(records, output_dir, args.format, extra_manifest=extra_manifest)
     write_json(output_dir / "people_report.json", people_rows)

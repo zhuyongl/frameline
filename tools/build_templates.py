@@ -5,7 +5,7 @@
   1. 加载图片
   2. MediaPipe Tasks PoseLandmarker 检测人数，并按 0 / 1 / >1 人分流
   3. 提取归一化 33 关键点，并把分割轮廓平滑为 SVG 虚线路径
-  4. 提取 512d L2 归一化 MobileCLIP-S0 场景向量
+  4. 提取 512d L2 归一化 TinyCLIP-8M INT8 场景向量
   5. 写出与 TemplateSpec 对齐的 JSON / SQLite 模板包
 """
 
@@ -67,7 +67,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--clip-model",
         type=Path,
         default=None,
-        help="MobileCLIP-S0 图像编码器 ONNX 路径；缺省时自动下载到 tools/.cache/models",
+        help="TinyCLIP-8M INT8 图像编码器 ONNX 路径；缺省时自动下载到 tools/.cache/models",
     )
     parser.add_argument(
         "--pose-model",

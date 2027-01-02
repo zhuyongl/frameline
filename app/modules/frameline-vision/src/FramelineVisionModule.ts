@@ -39,6 +39,7 @@ export interface NativeScoreResult {
 }
 
 declare class FramelineVisionModule extends NativeModule<{}> {
+  sceneVersion(): string;
   prepare(): Promise<NativePrepareResult>;
   // 仅 Android 原生模块提供直接内存输入与诊断开关。
   hasLite?(): Promise<boolean>;

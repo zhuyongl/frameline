@@ -12,6 +12,8 @@ import sys
 import tempfile
 import zipfile
 
+from scene_notice import verify_notice
+
 APP = Path(__file__).resolve().parents[1]
 ANDROID = APP / "android"
 DIST = APP.parent / "dist" / "android"
@@ -64,6 +66,7 @@ def verify_archive(path, variant):
         if missing:
             raise ValueError(f"DEX 缺少 ONNX JNI 引用的类型，请检查 R8 保留规则 {sorted(missing)}")
         if variant == "release":
+            verify_notice(archive, prefix + "assets/")
             folder = prefix + "assets/frameline-models/"
             allowed = {folder + model["name"] for model in MODELS}
             unexpected = [entry for entry in archive.namelist()

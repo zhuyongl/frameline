@@ -2,7 +2,7 @@
 
 **已实现**。本目录的 Python 脚本把获准使用的照片处理为 App 参考模板。个人离线包和手机相册导入均可使用。前者适合批量处理，后者在手机上选图和指定人物。两种来源有独立的文件目录，详见[个人模板包说明](../app/assets/templates/user/README.md)。
 
-**版本分工**　v1.0 Phase 3 补齐 28 张内置模板的环境人像与特写景别，完善无姿态模块时的纯图入库及向量补算。[Phase 3.5](../docs/MODEL_TRAINING.md#mobileclip) 用本工具的 MobileCLIP-S0 输出对照 Android 与 iOS。建库时需记录模型摘要、预处理和模板版本，不兼容的向量须重算。Phase 5 定义样本授权与分组规范，模板包不自动进入训练集。v1.5 Phase 7～12 另建获准数据清单，开展构图与推荐训练。详见[开发计划](../docs/ROADMAP.md#roadmap)、[模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
+**版本分工**　v1.0 Phase 3 补齐 28 张内置模板的环境人像与特写景别，完善无姿态模块时的纯图入库及向量补算。[Phase 3.5](../docs/MODEL_TRAINING.md#tinyclip) 用本工具的 TinyCLIP-8M INT8 输出对照 Android 与 iOS。建库时需记录模型摘要、预处理和模板版本，不兼容的向量须重算。Phase 5 定义样本授权与分组规范，模板包不自动进入训练集。v1.5 Phase 7～12 另建获准数据清单，开展构图与推荐训练。详见[开发计划](../docs/ROADMAP.md#roadmap)、[模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
 
 ## 输出与使用范围
 
@@ -49,7 +49,7 @@ python -m pip install -r requirements.txt
 首次正式建库时，脚本会自动下载并缓存：
 
 - MediaPipe Pose Landmarker full：`pose_landmarker_full.task`
-- MobileCLIP-S0 图像编码器：`mobileclip_s0_vision.onnx`
+- TinyCLIP-8M INT8 图像编码器：`tinyclip_8m_vision_int8.onnx`
 
 缓存目录默认是 `tools/.cache/models/`。下载失败会直接报错，**不会**静默写入全零向量。
 
@@ -127,7 +127,7 @@ python build_templates.py --input raw_photos --output ../app/assets/templates --
 | `--output` | 输出目录，默认 `output` |
 | `--format` | `json` / `sqlite` / `both`（默认 `both`） |
 | `--source` | `builtin` 或 `user`（默认 `user`） |
-| `--clip-model` | MobileCLIP-S0 ONNX 路径；缺省自动下载 |
+| `--clip-model` | TinyCLIP-8M INT8 ONNX 路径；缺省自动下载 |
 | `--pose-model` | Pose Landmarker `.task` 路径；缺省自动下载 full 模型 |
 | `--num-poses` | 最多检测人数，默认 4 |
 | `--min-confidence` | 姿态检测置信度，默认 0.3 |
@@ -144,7 +144,7 @@ python build_templates.py --input raw_photos --output ../app/assets/templates --
 1. **加载图片**：扫描输入目录，按 EXIF 方向校正后读入 RGB。
 2. **检测人数并分流**：MediaPipe Tasks `PoseLandmarker`，`num_poses > 1`。`0` 人走风景构图参考或跳过；`1` 人走完整人像模板；`>1` 人按策略锁定主人物，并写出检测报告。
 3. **提取 33 关键点并平滑虚线轮廓**：输出归一化关键点；分割掩码经轮廓提取、多边形近似与 Chaikin 平滑后写成 SVG path。同时推断景别、头顶留白、推荐焦段和坐/站。
-4. **提取 512d MobileCLIP-S0 向量**：ONNX Runtime 跑图像编码器，按官方预处理缩放/中心裁剪到 256，L2 归一化后写入 `bgEmbedding`。
+4. **提取 512d TinyCLIP-8M INT8 向量**：ONNX Runtime 跑图像编码器，按官方预处理缩放/中心裁剪到 224，执行 RGB 通道标准化。L2 归一化后写入 `bgEmbedding` 和 `embeddingVersion`。
 5. **写出模板包**：JSON 使用 `TemplateSpec` 驼峰字段，供手机模板库直接加载。
 
 ## 测试
@@ -154,3 +154,8 @@ python -m pytest tests
 ```
 
 单测覆盖多人主人物选择、0 人分流、关键点归一化、L2 向量和 `TemplateSpec` 字段校验，不依赖下载模型。
+
+
+### 内置场景索引
+
+在仓库根目录运行 `python -B tools/verify_scene.py --output data/scene-build5.json` 做检索与同图扰动自检。只有主动更新内置向量时才加 `--rebuild`。该参数更新模板 JSON 与模型清单，不改照片或关节。显式指定的 ONNX 也必须与 TinyCLIP 固定权重的 SHA-256 相同。

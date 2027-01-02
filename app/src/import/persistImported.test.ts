@@ -75,13 +75,18 @@ it('isolates legacy vectors, repairs offline and rejects old results after re-im
   assert.equal(await storage.completeEmbedding(replacement, vector), true);
   const saved = JSON.parse(files.get(index)!);
   assert.ok(saved[0].embeddingVersion);
-  for (const version of [undefined, 'other-encoder']) {
+  for (const version of [undefined, 'mobileclip-s0:17d3c037b1d488c1:rgb256-v1', 'other-encoder']) {
     saved[0].embeddingVersion = version;
     files.set(index, JSON.stringify(saved));
     const [pending] = await storage.loadImportedTemplates();
     assert.equal(pending!.bgEmbedding, null);
     assert.equal(pending!.embeddingPending, true);
+    assert.equal(pending!.overlayUri, replacement.overlayUri);
+    assert.equal(await storage.completeEmbedding(pending!, vector, () => true), false);
+    assert.equal(await storage.completeEmbedding(pending!, new Float32Array(512)), false);
+    assert.equal((await storage.loadImportedTemplates())[0]!.embeddingPending, true);
     assert.equal(await storage.completeEmbedding(pending!, vector), true);
+    assert.equal((await storage.loadImportedTemplates())[0]!.embeddingVersion, 'tinyclip-8m-int8:bbf8426b0e548881:rgb224-v1');
     assert.equal((await storage.loadImportedTemplates())[0]!.bgEmbedding!.length, 512);
   }
 });

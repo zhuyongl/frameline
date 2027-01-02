@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from .constants import SCENE_VERSION
+
 PersonRoute = Literal["landscape", "portrait", "portrait_primary"]
 OutputFormat = Literal["json", "sqlite", "both"]
 TemplateSource = Literal["builtin", "user"]
@@ -113,6 +115,7 @@ class TemplateRecord:
             "isPinned": bool(self.is_pinned),
             "isHidden": bool(self.is_hidden),
             "thumbUri": self.thumb_uri.replace("\\", "/"),
+            "embeddingVersion": SCENE_VERSION,
             "bgEmbedding": [float(v) for v in self.bg_embedding],
             "framingSpec": self.framing_spec.as_template_dict(),
             "poseSpec": self.pose_spec,

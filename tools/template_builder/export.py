@@ -82,6 +82,7 @@ def write_sqlite(db_path: Path, records: Sequence[TemplateRecord]) -> None:
               is_hidden INTEGER NOT NULL,
               thumb_uri TEXT NOT NULL,
               bg_embedding BLOB NOT NULL,
+              embedding_version TEXT NOT NULL,
               framing_spec TEXT NOT NULL,
               pose_spec TEXT
             )
@@ -94,9 +95,9 @@ def write_sqlite(db_path: Path, records: Sequence[TemplateRecord]) -> None:
                 """
                 INSERT INTO templates (
                   id, source, mode, framing, posture, tags,
-                  is_pinned, is_hidden, thumb_uri, bg_embedding,
+                  is_pinned, is_hidden, thumb_uri, bg_embedding, embedding_version,
                   framing_spec, pose_spec
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     spec["id"],
@@ -109,6 +110,7 @@ def write_sqlite(db_path: Path, records: Sequence[TemplateRecord]) -> None:
                     1 if spec["isHidden"] else 0,
                     spec["thumbUri"],
                     blob,
+                    spec["embeddingVersion"],
                     json.dumps(spec["framingSpec"], ensure_ascii=False),
                     json.dumps(spec["poseSpec"], ensure_ascii=False)
                     if spec["poseSpec"] is not None

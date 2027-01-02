@@ -10,7 +10,7 @@ import {
 
 const FRAMING_KINDS: FramingKind[] = ['env', 'full', 'half', 'closeup'];
 const POSTURE_KINDS: PostureKind[] = ['stand', 'sit'];
-export const SCENE_VERSION = 'mobileclip-s0:17d3c037b1d488c1:rgb256-v1';
+export const SCENE_VERSION = 'tinyclip-8m-int8:bbf8426b0e548881:rgb224-v1';
 
 export class TemplateLoadError extends Error {
   constructor(message: string) {
@@ -109,12 +109,10 @@ export function parseTemplateSpec(raw: unknown): TemplateSpec {
   if (record.embeddingPending === true && (!manual || record.bgEmbedding != null)) {
     throw new TemplateLoadError(`${record.id} 场景向量状态冲突`);
   }
-  // 旧手机索引没有编码器版本，保留参考与姿势，等用户发起离线补算。
-  const legacyImport = record.source === 'user' && record.id.startsWith('import-') && record.bgEmbedding != null;
-  const incompatible = record.embeddingVersion !== SCENE_VERSION &&
-    (legacyImport || record.embeddingVersion != null);
+  // 512 维相同也不能混用。旧私人包保留手选和叠影，内置包必须有准确版本。
+  const incompatible = record.embeddingVersion !== SCENE_VERSION;
   if (incompatible && record.source !== 'user') throw new TemplateLoadError('内置模板与场景模型版本不匹配');
-  const pending = manual || incompatible;
+  const pending = manual || (incompatible && record.bgEmbedding != null);
   const framingRaw = record.framingSpec;
   if (!framingRaw || typeof framingRaw !== 'object') {
     throw new TemplateLoadError(`${record.id} 缺少构图参数`);

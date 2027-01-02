@@ -1,3 +1,4 @@
+import { SCENE_VERSION } from '../storage/parseTemplates';
 import type {
   IPoseRetriever,
   PoseKeypoint,
@@ -62,7 +63,7 @@ export class TwoTowerPoseRetriever implements IPoseRetriever {
       const queryVec = Float32Array.from(projected.embedding);
       const hits: PoseRetrievalHit[] = [];
       for (const template of this.templates) {
-        if (template.mode !== 'portrait' || !template.poseSpec || template.isHidden || template.embeddingPending || !template.bgEmbedding) {
+        if (template.mode !== 'portrait' || !template.poseSpec || template.isHidden || template.embeddingVersion !== SCENE_VERSION || template.embeddingPending || !template.bgEmbedding) {
           continue;
         }
         const poseVec = await this.poseEmbedding(template);

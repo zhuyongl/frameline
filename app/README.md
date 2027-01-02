@@ -9,7 +9,7 @@ React Native（TypeScript）+ Expo Dev Client。日常在 Windows 上通过 USB 
 | 目录 | 职责与已接入能力 | 验证重点 |
 | --- | --- | --- |
 | [camera](src/camera/) | 三模式、3s/10s 倒计时、持久暂存与后台队列 | 验证队列满、低空间、权限异常与中断恢复 |
-| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | 双端按需帧输出，Android 限尺寸 RGBA、MediaPipe Full、MobileCLIP，iOS Apple Vision | Phase 2 验证 Android 内存帧，同机对比 Lite / Full。Phase 3.5 验证 iOS MobileCLIP-S0（构图采用几何规则） |
+| [vision](src/vision/) 与 [原生模块](modules/frameline-vision/) | 双端按需帧输出，Android 限尺寸 RGBA、MediaPipe Full、TinyCLIP，iOS Apple Vision | Phase 2 验证 Android 内存帧，同机对比 Lite / Full。Phase 3.5 验证 iOS TinyCLIP-8M INT8（构图采用几何规则） |
 | [engine](src/engine/) | 双端统一采样调度、智能分流、镜像、人像两步引导与风景规则 | 实测 3～5 Hz、发热和切换稳定性 |
 | [overlay](src/overlay/) | 三层底栏、参考叠影、轮廓常驻、双层描边与最近拍摄 | 验证单手操作、强光下的可见性与保存提示 |
 | [storage](src/storage/) 与 [import](src/import/) | 模板包、相册导入与[去定位副本](../docs/ARCHITECTURE.md#reference-copy) | 验收仅本次使用、纯叠影、逐张确认、删除与补算 |
@@ -38,7 +38,7 @@ npx expo run:android --device
 
 仅改 TypeScript / JavaScript 时，在 `app/` 下运行 `npx expo start --dev-client` 即可热更新；修改 `frameline-vision`、Skia、传感器或相册相关原生依赖需重新编译 Dev Client。
 
-**仅 Debug 可选的 A/B 对照模型**：可将 `composition_head.onnx` 或配套的 `pose_tower.onnx`、`scene_proj.onnx` 放进 Android 的 `files/frameline-trained/` 或 `Android/data/com.frameline.app/files/frameline-trained/`（或打包至 `app/assets/models/`）。所有来源都缺失时自动回退规则评分与 MobileCLIP 检索。详见[训练说明](../tools/training/README.md)。
+**仅 Debug 可选的 A/B 对照模型**：可将 `composition_head.onnx` 或配套的 `pose_tower.onnx`、`scene_proj.onnx` 放进 Android 的 `files/frameline-trained/` 或 `Android/data/com.frameline.app/files/frameline-trained/`（或打包至 `app/assets/models/`）。所有来源都缺失时自动回退规则评分与 TinyCLIP 检索。详见[训练说明](../tools/training/README.md)。
 
 类型检查与单元测试：
 
@@ -78,7 +78,7 @@ npm run build:apk
 
 ### 模型、打包和校验
 
-1. [下载脚本](scripts/fetch-models.mjs)按[模型清单](scripts/android-models.json)检查 `assets/models/`。姿态使用 `pose_landmarker_full.task`，场景检索使用 `mobileclip_s0_vision.onnx`。缓存缺失或校验不符时从 Google 和 Hugging Face 下载。网络受限时可手动放入同一版本文件，重跑命令。任一模型校验失败都会停止打包。
+1. [下载脚本](scripts/fetch-models.mjs)按[模型清单](scripts/android-models.json)检查 `assets/models/`。姿态使用 `pose_landmarker_full.task`，场景检索使用 `tinyclip_8m_vision_int8.onnx`。缓存缺失或校验不符时从 Google 和 Hugging Face 下载。网络受限时可手动放入同一版本文件，重跑命令。任一模型校验失败都会停止打包。
 2. [构建脚本](scripts/build_android.py)运行 Android Expo Prebuild（保留已有原生工程），[配置插件](plugins/withFramelineModels.js)同步模型，再校验原生资源并调用 Gradle。可选 A/B 模型只复制到 Debug 专用资源目录。Release 对 APK 和 AAB 内的模型目录做清单校验，额外权重会使打包失败。v1.0 基础包仅包含姿态与场景模型，不使用预训练构图模型。
 3. 生成后检查压缩包、清单、DEX、ARM64 推理库、Release JS 和包内两个模型的 SHA-256。为防止 R8 误删原生推理依赖，检查 DEX 是否保留 ONNX 的 `TensorInfo`、`OnnxTensor`、`NodeInfo` 类型描述符。APK 额外检查签名、应用标识 `com.frameline.app` 和调试标记。通过后才替换对应交付文件。构建失败时目录中可能仍有上一次的包，请核对命令结果。
 
@@ -196,6 +196,12 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'IPA 校�
 
 记录提交号、设备、iOS 版本、IPA 哈希、有效帧频、延迟、温升和异常日志。详细分工见[Phase 1 计划](../docs/ROADMAP.md#stage-1)。 Phase 2 复查新帧、资源释放和恢复，Phase 6 换用正式候选包重复走查。
 
+### Build 5 场景模型迁移
+
+- TinyCLIP-8M INT8 只使用视觉子图，8,957,217 字节。双端 Release 检查权重和许可。切换后必须重建原生包，旧 Dev Client 只提供姿态能力。
+- 无版本和旧版本的私人向量不参与自动推荐。原有图片、手选与叠影保留。可在“更多”中选择“补算私人参考的场景特征”，只在本机处理，中止后可继续。外部导入包请用新版建库工具重新生成。
+- 使用旧向量训练的调试头与新空间不兼容，需重新训练、配套导出。
+
 ### Build 4 开发验证
 
 - 在“更多”打开性能压测浮层。A～G 组按原方案逐项测试。导出时由系统分享面板发送 JSON。每次最多保留 240 条内存记录，关闭或清空即丢弃，进行中的任务不会回填旧记录。
@@ -209,7 +215,7 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'IPA 校�
 
 [Android 验包](scripts/build_android.py)检查双模型和推理库。[IPA 校验](scripts/verify_ipa.py)检查应用结构、平台、权限、离线 JS 和唯一的场景模型。Release 缺少、重复、损坏或夹带未批准权重时停止上传。Debug 可测试缺模型降级。
 
-1. **构建前**　锁定[场景模型版本](../docs/MODEL_TRAINING.md#mobileclip)和转换产物摘要。构建机从已获授权、可追溯的来源获取资源，校验后再执行 Prebuild。正式候选包缺场景权重就失败，单独保留能模拟故障的测试构建。
+1. **构建前**　锁定[场景模型版本](../docs/MODEL_TRAINING.md#tinyclip)和转换产物摘要。构建机从已获授权、可追溯的来源获取资源，校验后再执行 Prebuild。正式候选包缺场景权重就失败，单独保留能模拟故障的测试构建。
 2. **资源入包**　[准备脚本](scripts/fetch-models.mjs)按[共享清单](scripts/android-models.json)验证 ONNX，将副本放进 `modules/frameline-vision/ios/Resources/`。本地 Pod 将其复制到应用主包，[Expo 插件](plugins/withFramelineModels.js)配置模块化头文件，Apple Vision 继续负责姿态。
 3. **归档检查**　对照平台清单检查 APK 和 IPA 内实际资源、摘要与所需运行库。编译资源按产物文件清单验完整性，另记来源摘要。v1.0 仅打包已验收的姿态与场景模型。测试缺文件、错散列、错误版本和未批准权重时应拒绝产物上传。
 4. **真机验证**　先核对原包 SHA-256，iOS 再本地自签。断网新装、清缓存重启，实测准备、编码、Top-3、导入与补算；测试包单独演练损坏与恢复。按[发布清单](../docs/ROADMAP.md#mobile-tests)记录 T04～T08，附构建号、设备、模型清单与耗时。

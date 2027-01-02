@@ -37,6 +37,10 @@ function withFramelineModels(config) {
         'frameline-models',
       );
       copyIfPresent(srcDir, destDir, MODEL_FILES);
+      fs.rmSync(path.join(destDir, 'mobileclip_s0_vision.onnx'), { force: true });
+      const notice = 'TinyCLIP-LICENSE.txt';
+      fs.copyFileSync(path.join(cfg.modRequest.projectRoot, 'modules/frameline-vision/ios/Resources', notice),
+        path.join(destDir, '..', notice));
       // 旧工程可能在 main 下保留实验模型。迁到 Debug 专用资源，避免被 Release 合并。
       const debugDir = path.join(cfg.modRequest.platformProjectRoot, 'app', 'src', 'debug', 'assets', 'frameline-models');
       copyIfPresent(srcDir, debugDir, DEBUG_MODELS);

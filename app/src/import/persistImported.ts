@@ -2,6 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import type { TemplateSpec } from '../types';
 import { parseTemplateBundle, SCENE_VERSION } from '../storage/parseTemplates';
+import { SCENE_EMBEDDING_DIM } from '../types';
 import { serializeTemplateSpec } from './buildTemplate';
 
 export const IMPORTED_PACK_DIRNAME = 'frameline-imported';
@@ -138,13 +139,15 @@ export function commitImported(id: string, write: () => Promise<TemplateSpec>) {
   });
 }
 
-export function completeEmbedding(source: TemplateSpec, vector: Float32Array) {
+export function completeEmbedding(source: TemplateSpec, vector: Float32Array, cancelled = () => false) {
   return exclusive(async () => {
+    if (cancelled() || vector.length !== SCENE_EMBEDDING_DIM || !vector.every(Number.isFinite) ||
+        !vector.some(value => Math.abs(value) > 1e-8)) return false;
     const items = await readIndex();
     const item = items.find(t => t.id === source.id && t.importRevision === source.importRevision
       && t.embeddingPending && t.overlayUri === source.overlayUri
       && t.overlayWidth === source.overlayWidth && t.overlayHeight === source.overlayHeight);
-    if (!item || !importedOverlayFile(source.id).exists) return false;
+    if (cancelled() || !item || !importedOverlayFile(source.id).exists) return false;
     item.bgEmbedding = vector;
     item.embeddingVersion = SCENE_VERSION;
     delete item.embeddingPending;

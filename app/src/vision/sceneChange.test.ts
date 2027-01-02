@@ -195,3 +195,17 @@ describe('scene-change auto refresh', () => {
     assert.equal(output.state.pendingSince, SCENE_CHANGE_HOLD_MS + SCENE_REFRESH_COOLDOWN_MS);
   });
 });
+
+it('applies TinyCLIP hysteresis without treating invalid data as a scene change', () => {
+  const input = { mode: 'auto' as const, interruptible: true, shaking: false, now: 0 };
+  const low = stepSceneChange(INITIAL_SCENE_CHANGE_STATE, { ...input, similarity: .8347 });
+  assert.equal(low.state.pendingSince, 0);
+  const band = stepSceneChange(low.state, { ...input, now: 1700, similarity: .87 });
+  assert.equal(band.refresh, false);
+  assert.equal(band.state.pendingSince, 0);
+  for (const similarity of [.8984, Number.NaN]) {
+    const stable = stepSceneChange(band.state, { ...input, now: 2000, similarity });
+    assert.equal(stable.state.pendingSince, null);
+    assert.equal(stable.refresh, false);
+  }
+});

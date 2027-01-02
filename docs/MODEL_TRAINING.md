@@ -1,18 +1,18 @@
 # 定格线模型手册 · v1.0 端侧场景补齐与 v1.5 自训练升级
 
-> **v1.0** 先按[Phase 2](ROADMAP.md#stage-2)解决当前预览、性能和稳定性问题，再按 [Phase 3.5](#mobileclip) 验证 iOS MobileCLIP-S0 离线场景匹配。v1.0 构图固定采用几何规则和手动参考，已取消 CACNet / GAIC 端侧接入。Phase 5 固定换模协议与验收基线，Phase 6 以双端实拍决定发布能力。v1.0 没有自训练前置条件。
+> **v1.0** 先按[Phase 2](ROADMAP.md#stage-2)解决当前预览、性能和稳定性问题，再按 [Phase 3.5](#tinyclip) 验证 iOS TinyCLIP-8M INT8 离线场景匹配。v1.0 构图固定采用几何规则和手动参考，已取消 CACNet / GAIC 端侧接入。Phase 5 固定换模协议与验收基线，Phase 6 以双端实拍决定发布能力。v1.0 没有自训练前置条件。
 >
 > **v1.5** 进入[Phase 7～12](#upgrade)，直接训练轻量的自研构图（[路线 D](#route-d)）与姿势推荐模型，沿用成熟的人体关键点能力。先做无教师对照，再决定是否蒸馏。旧 [Colab A/B 实操](#colab)可用于验证数据、训练和导出流程，不能直接交付空间构图建议。
 >
 > Phase 0 在 `5d14bfb` 基础上更新了分组和评估入口。仓库现有 [A/B 训练、导出脚本与笔记本](../tools/training/README.md)；尚无 `tools/training/route_d/` 或通过验收的自研构图权重。[离线裁决代码](../app/src/vision/framingEvaluation.ts)已冻结接口与几何校验，供 v1.5 路线 D 直接复用。阶段范围以[开发与验收计划](ROADMAP.md#roadmap)与[技术设计](ARCHITECTURE.md#analyzer)为准。
 
-[iOS 场景检索](#mobileclip) · [v1.0 构图取舍](#selection) · [Colab 实操](#colab) · [ONNX 验证图](#export-flow) · [自训练迭代图](#training) · [路线 D 架构图](#route-d) · [数据划分图](#dataset-split) · [标注](#labels) · [学生模型](#student) · [蒸馏对照图](#kd-groups) · [上线与回退](#evaluation)
+[iOS 场景检索](#tinyclip) · [v1.0 构图取舍](#selection) · [Colab 实操](#colab) · [ONNX 验证图](#export-flow) · [自训练迭代图](#training) · [路线 D 架构图](#route-d) · [数据划分图](#dataset-split) · [标注](#labels) · [学生模型](#student) · [蒸馏对照图](#kd-groups) · [上线与回退](#evaluation)
 
 ## 上篇 · v1.0 端侧场景模型补齐与共用导出工具
 
-**使用范围**　先核对[权重和素材许可](../THIRD_PARTY_NOTICES.md)。尚无 MobileCLIP-S0 产品使用许可依据。
+**使用范围**　先核对[权重和素材许可](../THIRD_PARTY_NOTICES.md)。TinyCLIP 视觉模型采用 MIT，模板素材用途须单独确认。
 
-**当前状态**　Android 已有 MediaPipe Full 和 MobileCLIP-S0，iOS 使用 Apple Vision 且 Build 3 已接入同一份 MobileCLIP-S0 ONNX（已通过 macOS 原生构建，待双端实测。Build 2 IPA 未带场景权重，仅供降级对照）。v1.0 正式版要求双端离线场景匹配；新增实时负载前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图能力在 v1.0 固定使用几何规则与参考叠影，AI 构图建议框留到 [v1.5 路线 D](#upgrade)。
+**当前状态**　Android 已有 MediaPipe Full 和 TinyCLIP-8M INT8，iOS 使用 Apple Vision 且 Build 5 已接入同一份 TinyCLIP-8M INT8 ONNX（待双端实测。Build 2 IPA 未带场景权重，仅供降级对照）。v1.0 正式版要求双端离线场景匹配；新增实时负载前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图能力在 v1.0 固定使用几何规则与参考叠影，AI 构图建议框留到 [v1.5 路线 D](#upgrade)。
 
 Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VIDEO。详见[构建与测试](../app/README.md#diagnostic-build)。Release 忽略旧自训练头，A/B 对照仅在 Debug 启用。
 
@@ -31,18 +31,18 @@ Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VID
 1. 先用少量获准样例核对原版推理、处理算子和下游结果。只在桌面对照通过后投入手机验证。
 2. 8B 模型的 BF16 权重按每参数 2 字节估算约 16 GB，另需激活、图像输入及缓存。先测实际峰值与吞吐，再决定量化或换更大显存实例。
 
-<a id="mobileclip"></a>
+<a id="tinyclip"></a>
 
-### Phase 3.5 · iOS MobileCLIP-S0 离线场景匹配
+### Phase 3.5 · iOS TinyCLIP-8M INT8 离线场景匹配
 
-**目标与现状**　用同一场景特征空间检索内置和私人姿势模板。智能模式判断是否有人仍靠姿态观测。Build 3 两端共用 ONNX 权重，已接入 Release 验包。Build 3 已验包，双端待同图验证。Build 4 在启用前增加固定输入校验。交付条件见[开发清单](ROADMAP.md#phase-3-5)。
+**目标与现状**　用同一场景特征空间检索内置和私人姿势模板。智能模式判断是否有人仍靠姿态观测。Build 3 两端共用 ONNX 权重，已接入 Release 验包。Build 5 启用前校验固定输入，双端待同图实测。交付条件见[开发清单](ROADMAP.md#phase-3-5)。
 
 #### 从 Android 基准到离线 IPA
 
-1. **固定来源。** 以 [Android 清单](../app/scripts/android-models.json)中 `mobileclip_s0_vision.onnx` 的固定提交和 SHA-256 为参照，与[建库常量](../tools/template_builder/constants.py)核对。登记源权重、视觉投影层、输入输出名称、工具版本、转换和随包分发许可。缺授权时暂停对应交付，报告阻塞项。
+1. **固定来源。** 以 [Android 清单](../app/scripts/android-models.json)中 `tinyclip_8m_vision_int8.onnx` 的固定提交和 SHA-256 为参照，与[建库常量](../tools/template_builder/constants.py)核对。登记源权重、视觉投影层、输入输出名称、工具版本、转换和随包分发许可。缺授权时暂停对应交付，报告阻塞项。
 2. **在电脑建立基准。** 用[建库编码器](../tools/template_builder/embed.py)和桌面 ONNX Runtime CPU 生成样例输出。每个样例保存图片摘要、旋正后的有效区域、输入张量、投影后原始向量、单位向量、候选 ID 和点积分数。固定内置库版本、关节输入与屏蔽列表。只用获准样例，私人参考留在设备。
-3. **复用同一份 ONNX。** iOS 与 Android 固定 ONNX Runtime 1.24.3，输入 `pixel_values` 为 FP32 RGB、NCHW、短边 256 居中裁剪后除以 255，输出 `image_embeds` 为 512 维，经 L2 归一化参与检索。
-4. **复现桌面对照。** 在仓库根目录运行 `python tools/verify_scene.py --output data/scene-build3.json`。使用现有 28 张内置缩略图，保存图像和索引摘要、单位向量与前三名。该自检用于发现输入类型、索引和排序问题，实拍命中率另测。
+3. **复用同一份 ONNX。** iOS 与 Android 固定 ONNX Runtime 1.24.3，输入 `pixel_values` 为 FP32 RGB、NCHW、短边 224 等比缩放后居中裁剪，除以 255 后按清单的 RGB 均值与标准差归一化，输出 `image_embeds` 为 512 维，经 L2 归一化参与检索。
+4. **复现桌面对照。** 在仓库根目录运行 `python tools/verify_scene.py --output data/scene-build5.json`。使用现有 28 张内置缩略图，保存图像和索引摘要、单位向量与前三名。该自检用于发现输入类型、索引和排序问题，实拍命中率另测。
 5. **打包与实测。** 同步实现[原生接入和索引迁移](ARCHITECTURE.md#scene-runtime)及[Release 验包](../app/README.md#model-release)。分别保留源模型与实际打包资源的散列。新装断网首次使用、清缓存重启后均需成功，不能依赖预先下载的缓存。
 
 #### 如何判断双端推荐是否一致
@@ -50,7 +50,7 @@ Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VID
 | 测试层 | 固定输入与操作 | 检查与失败定位 |
 | --- | --- | --- |
 | 张量 → 向量 | 同一批预处理好的 FP32 张量分别送入桌面、Android 和 iPhone | 校验有限、非零、512 维及 L2 归一化。比较余弦相似度最小值、分位数和最差样例。问题优先查投影层、输出名称与精度 |
-| 图片 → 向量 | 同一文件覆盖横竖、EXIF 旋转、奇数尺寸、暗光和左右不对称场景 | RGB，短边等比缩放至 256，中心裁 256×256，除以 255，不再应用均值方差，NCHW `[1,3,256,256]`。对照双线性插值、舍入、色序和镜像，检查有无重复预处理 |
+| 图片 → 向量 | 同一文件覆盖横竖、EXIF 旋转、奇数尺寸、暗光和左右不对称场景 | RGB，短边等比缩放至 224，长边向下取整，中心裁 224×224，按通道执行 `(RGB/255 - mean) / std`，NCHW `[1,3,224,224]`。对照双线性插值、舍入、色序和镜像，检查有无重复预处理 |
 | 向量 → 排序 | 固定同一批有效人像模板和关节，按[兼容性过滤与点积排序](../app/src/vision/poseRetriever.ts)回放 | 比较首选一致率、前三重合率及分差。候选不足三项按实际数，空池单列。预先约定并列处理，不能事后删除不一致样例 |
 | 实拍 → 用户体验 | 同一人物更换背景、同一背景改变景别、手选后换景，再恢复自动；补测导入、删除与重启 | 分开报告场景检索、姿态筛选和手选结果。用独立标注的可接受模板集合测 Hit@3，同时报告覆盖率和换景延迟。相同排名本身不能证明推荐有用 |
 
@@ -304,7 +304,7 @@ print("Download:", archive)
 | 7 数据准备 | P0 | 复核[来源和授权](#data)，按同源关系去重、划分并冻结测试集。保存清单哈希、类别分布、采样策略和 v1.0 基线结果 |
 | 8 构图 A1 | P0 | 使用获准 GAICD 框评分建立轻量候选排序基线。CADB 等整图评分只监督兼容任务，不能当作框或机位标签 |
 | 8 构图 A2 | P0 评估，按数据训练 | 在个人场景仍有缺口时，用 300～800 张个人开发难例起步，训练[候选评分与 reframe 头](#student)。没有对应真值时只训练已标注任务 |
-| 9 姿势推荐 | P0 | 对照现有 MobileCLIP、遮罩特征和条件过滤，仍有召回缺口时再训练或改进双塔。按多正例和未见场景比较，记录不适用姿势及多人误选 |
+| 9 姿势推荐 | P0 | 对照现有 TinyCLIP、遮罩特征和条件过滤，仍有召回缺口时再训练或改进双塔。按多正例和未见场景比较，记录不适用姿势及多人误选 |
 | 10 导出与压缩 | P0 导出，P1 优化 | 先保存无教师学生。可选[教师盲评](#teacher)与[离线蒸馏](#distill)。导出 FP32 并复验，量化候选另存独立版本 |
 | 11 动作与个性化 | P1 | 仅在有真实移动前后帧和用户偏好依据时开展[动作与推荐实验](#actions)，无数据时保留几何提示 |
 | 12 同机验收 | P0 | 冻结候选与清单，独立测试后复测实机，按[准入标准](#evaluation)逐项决定启用、保留或回滚 |
@@ -711,7 +711,7 @@ flowchart TD
 #### Phase 11 可选增强与检索对照
 
 - **摄影者侧机位动作**：必须采集真实操作前后帧（`before_id`、`after_id`、实际操作、焦段与主观改善），只用过去帧预测防未来泄漏；与“建议框几何推导”实拍对照，若连续反向跳变立即停用退回规则。
-- **被拍者侧场景检索**：用特征层 **Masked Average Pooling（遮罩人物框/掩码区域）** 或均值填充人物框替代重型端侧背景修复，对照整图 MobileCLIP 召回 Top-12，再用规则过滤可见关节/支撑条件并按动作差异去重；本地收藏/屏蔽偏好仅在设备端轻量加权，随时可清空。
+- **被拍者侧场景检索**：用特征层 **Masked Average Pooling（遮罩人物框/掩码区域）** 或均值填充人物框替代重型端侧背景修复，对照整图 TinyCLIP 召回 Top-12，再用规则过滤可见关节/支撑条件并按动作差异去重；本地收藏/屏蔽偏好仅在设备端轻量加权，随时可清空。
 
 <a id="evaluation"></a>
 

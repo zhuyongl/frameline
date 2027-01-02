@@ -1,4 +1,4 @@
-"""用 MobileCLIP-S0 把 CADB / 本地照片编成打分头训练 JSON。"""
+"""用 TinyCLIP-8M INT8 把 CADB / 本地照片编成打分头训练 JSON。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from template_builder.embed import MobileClipEncoder  # noqa: E402
+from template_builder.embed import TinyClipEncoder  # noqa: E402
 from training.common.groups import load_manifest, split_indices  # noqa: E402
 from template_builder.images import list_image_paths, load_image  # noqa: E402
 from template_builder.models import default_cache_dir, resolve_clip_model  # noqa: E402
@@ -76,7 +76,7 @@ def main() -> None:
     for name in missing:
         print(f"跳过缺分图片: {name}", file=sys.stderr)
     split_indices(rows)
-    encoder = MobileClipEncoder(resolve_clip_model(args.clip_model, default_cache_dir(), download=True))
+    encoder = TinyClipEncoder(resolve_clip_model(args.clip_model, default_cache_dir(), download=True))
     for row in rows:
         image = load_image(args.images / row["file"])
         row["embedding"] = [float(v) for v in encoder.encode(image)]

@@ -83,7 +83,7 @@ export interface TemplateSpec {
   overlayUri?: string;
   overlayWidth?: number;
   overlayHeight?: number;
-  /** MobileCLIP-S0 512 维 L2 归一化场景向量。 */
+  /** TinyCLIP-8M INT8 512 维 L2 归一化场景向量。 */
   bgEmbedding: Float32Array | null;
   /** 缺少场景编码时仅手动使用，不参与任何自动召回。 */
   embeddingPending?: boolean;

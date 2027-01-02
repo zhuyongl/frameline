@@ -100,7 +100,7 @@ describe('adaptSamplingInterval', () => {
 });
 
 describe('real-time overload and model demand', () => {
-  it('does not request MobileCLIP for smart search or landscape without a scoring head', () => {
+  it('does not request TinyCLIP for smart search or landscape without a scoring head', () => {
     const caps = { checked: false, poseChecked: false, sceneChecked: false, compositionReady: false };
     assert.deepEqual(neededModels(caps, true, false, false), { prepare: true, pose: true, scene: false });
     const warm = { ...caps, checked: true, poseChecked: true };

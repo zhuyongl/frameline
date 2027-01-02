@@ -5,13 +5,16 @@ import json
 import plistlib
 import sys
 import zipfile
+
+from scene_notice import verify_notice
 from pathlib import Path, PurePosixPath
 
 SCENE = next(model for model in json.loads(Path(__file__).with_name("android-models.json").read_text("utf-8"))
-             if model["name"] == "mobileclip_s0_vision.onnx")
+             if model["task"] == "scene")
 
 
 def verify_scene(archive, root):
+    verify_notice(archive, root)
     expected = root + SCENE["name"]
     weights = [name for name in archive.namelist()
                if name.lower().endswith((".onnx", ".ort", ".task", ".tflite", ".mlmodel", ".mlpackage", ".mlmodel.bin"))
@@ -23,7 +26,7 @@ def verify_scene(archive, root):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     if digest.hexdigest() != SCENE["sha256"]:
-        raise ValueError("MobileCLIP SHA-256 mismatch")
+        raise ValueError("TinyCLIP SHA-256 mismatch")
 
 
 def verify(path, configuration):

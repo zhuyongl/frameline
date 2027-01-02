@@ -30,7 +30,7 @@ export type {
   PoseRetrievalQuery,
 } from './models';
 
-/** MobileCLIP-S0 场景向量维度。 */
+/** TinyCLIP-8M INT8 场景向量维度。 */
 export const SCENE_EMBEDDING_DIM = 512;
 
 /** MediaPipe Pose Landmarker 关键点数量。 */

@@ -44,7 +44,7 @@ export interface PoseRetrievalHit {
 
 /**
  * v1.5 解耦接口：按场景检索 Top-K 姿势。
- * v1 可用 MobileCLIP 向量点积实现；v1.5 替换为双塔检索模型。
+ * v1 可用 TinyCLIP 向量点积实现；v1.5 替换为双塔检索模型。
  */
 export interface IPoseRetriever {
   readonly modelId: string;

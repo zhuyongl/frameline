@@ -25,13 +25,16 @@ POSE_MODEL_URLS = (
     "resolve/main/pose_landmarker_full.task",
 )
 
-CLIP_MODEL_FILENAME = "mobileclip_s0_vision.onnx"
+CLIP_MODEL_FILENAME = "tinyclip_8m_vision_int8.onnx"
 CLIP_MODEL_URLS = (
-    "https://huggingface.co/Xenova/mobileclip_s0/resolve/main/onnx/vision_model.onnx",
+    "https://huggingface.co/rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX/resolve/2cf4bbbf7a1e30e05f54b2cf1d5e4340bd1bb73d/onnx/vision_model_quantized.onnx",
 )
-CLIP_MODEL_SHA256 = "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
+CLIP_MODEL_SHA256 = "bbf8426b0e548881dcfd9257030dd6139fceeeb4808994968b882ecc3ada291f"
 CLIP_INPUT_NAME = "pixel_values"
-CLIP_IMAGE_SIZE = 256
+CLIP_IMAGE_SIZE = 224
+SCENE_VERSION = "tinyclip-8m-int8:bbf8426b0e548881:rgb224-v1"
+CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
+CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
 
 # MediaPipe Pose 33 点索引，供景别 / 坐站判断使用。
 NOSE = 0

@@ -19,6 +19,7 @@ public class FramelineVisionModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("FramelineVision")
+    Function("sceneVersion") { "tinyclip-8m-int8:bbf8426b0e548881:rgb224-v1" }
 
     AsyncFunction("resourcePressure") { () -> String in
       switch ProcessInfo.processInfo.thermalState {
@@ -361,14 +362,14 @@ private final class SceneEncoder {
   private let session: ORTSession
 
   init() throws {
-    guard let url = Bundle.main.url(forResource: "mobileclip_s0_vision", withExtension: "onnx")
+    guard let url = Bundle.main.url(forResource: "tinyclip_8m_vision_int8", withExtension: "onnx")
     else { throw SceneError.invalidModel }
     let file = try FileHandle(forReadingFrom: url)
     defer { try? file.close() }
     var digest = SHA256()
     while let block = try file.read(upToCount: 262144), !block.isEmpty { digest.update(data: block) }
     guard digest.finalize().map({ String(format: "%02x", $0) }).joined() ==
-      "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
+      "bbf8426b0e548881dcfd9257030dd6139fceeeb4808994968b882ecc3ada291f"
     else { throw SceneError.invalidModel }
 
     let env = try ORTEnv(loggingLevel: .warning)
@@ -378,16 +379,16 @@ private final class SceneEncoder {
     session = try ORTSession(env: env, modelPath: url.path, sessionOptions: options)
     guard try session.inputNames() == ["pixel_values"],
           try session.outputNames() == ["image_embeds"],
-          let blank = NSMutableData(length: 3 * 256 * 256 * MemoryLayout<Float>.size)
+          let blank = NSMutableData(length: 3 * 224 * 224 * MemoryLayout<Float>.size)
     else { throw SceneError.invalidModel }
     let probe = try infer(blank)
-    guard abs(probe[198] - 0.413929) < 0.005,
-          abs(probe[277] + 0.388604) < 0.005,
-          abs(probe[65] + 0.365451) < 0.005 else { throw SceneError.invalidModel }
+    guard abs(probe[230] + 0.482103) < 0.035,
+          abs(probe[502] - 0.307636) < 0.035,
+          abs(probe[160] - 0.125843) < 0.035 else { throw SceneError.invalidModel }
   }
 
   func encode(_ image: UIImage) throws -> [Float] {
-    let size = 256, plane = size * size
+    let size = 224, plane = size * size
     guard let cg = image.cgImage,
           cg.width > 0, cg.height > 0,
           let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -398,22 +399,27 @@ private final class SceneEncoder {
           let input = NSMutableData(length: 3 * plane * MemoryLayout<Float>.size)
     else { throw SceneError.invalidImage }
     // 与 Android 同步短边缩放、整像素居中裁剪及 RGB CHW / 255。
-    let scale = Double(size) / Double(min(cg.width, cg.height))
-    let w = max(size, Int((Double(cg.width) * scale).rounded()))
-    let h = max(size, Int((Double(cg.height) * scale).rounded()))
+    let shortEdge = min(cg.width, cg.height)
+    let w = cg.width * size / shortEdge
+    let h = cg.height * size / shortEdge
     let left = max(0, (w - size) / 2), top = max(0, (h - size) / 2)
     context.interpolationQuality = .low
     context.draw(cg, in: CGRect(x: -left, y: size - h + top, width: w, height: h))
     let pixels = bytes.assumingMemoryBound(to: UInt8.self)
     let floats = input.mutableBytes.bindMemory(to: Float.self, capacity: 3 * plane)
+    let mean: [Float] = [0.48145466, 0.4578275, 0.40821073]
+    let std: [Float] = [0.26862954, 0.26130258, 0.27577711]
     for i in 0..<plane {
-      for channel in 0..<3 { floats[channel * plane + i] = Float(pixels[i * 4 + channel]) / 255 }
+      for channel in 0..<3 {
+        let value = Float(pixels[i * 4 + channel]) / 255
+        floats[channel * plane + i] = (value - mean[channel]) / std[channel]
+      }
     }
     return try infer(input)
   }
 
   private func infer(_ input: NSMutableData) throws -> [Float] {
-    let tensor = try ORTValue(tensorData: input, elementType: .float, shape: [1, 3, 256, 256])
+    let tensor = try ORTValue(tensorData: input, elementType: .float, shape: [1, 3, 224, 224])
     let outputs = try session.run(withInputs: ["pixel_values": tensor],
                                   outputNames: ["image_embeds"], runOptions: nil)
     guard let output = outputs["image_embeds"] else { throw SceneError.invalidVector }

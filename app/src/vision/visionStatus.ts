@@ -25,7 +25,7 @@ export interface VisionStatusSummary {
 export function describeVisionStatus(input: VisionStatusInput): VisionStatusSummary {
   const isIos = input.platform === 'ios';
   const poseEngineName = isIos ? 'Apple Vision' : 'MediaPipe';
-  const sceneEngineName = 'MobileCLIP (ONNX)';
+  const sceneEngineName = 'TinyCLIP-8M (INT8)';
 
   if (!input.engineEnabled) {
     return {

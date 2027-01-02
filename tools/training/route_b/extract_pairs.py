@@ -12,7 +12,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from training.common.groups import load_manifest, split_indices  # noqa: E402
-from template_builder.embed import MobileClipEncoder  # noqa: E402
+from template_builder.embed import TinyClipEncoder  # noqa: E402
 from template_builder.images import list_image_paths, load_image  # noqa: E402
 from template_builder.models import default_cache_dir, resolve_clip_model, resolve_pose_model  # noqa: E402
 from template_builder.pose import PoseLandmarkerEngine, detect_people, extract_pose  # noqa: E402
@@ -37,7 +37,7 @@ def main() -> None:
     clip_model = resolve_clip_model(args.clip_model, cache_dir, download=True)
     rows = []
     with PoseLandmarkerEngine(pose_model) as engine:
-        encoder = MobileClipEncoder(clip_model)
+        encoder = TinyClipEncoder(clip_model)
         for path in images:
             image = load_image(path)
             detection = detect_people(image, engine)
