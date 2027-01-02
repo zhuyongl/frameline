@@ -3,6 +3,10 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: Verify without uploading an installable package
+        type: boolean
+        default: false
       configuration:
         description: Release (standalone) or Debug (Dev Client)
         type: choice
@@ -16,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-apk-${{ github.ref }}-${{ inputs.configuration }}
+  group: android-apk-${{ github.ref }}-${{ inputs.verify_only }}-${{ inputs.configuration }}
   cancel-in-progress: true
 
 jobs:
@@ -77,7 +81,18 @@ jobs:
             Debug) npm run build:apk:debug ;;
             *) exit 2 ;;
           esac 2>&1 | tee "$RUNNER_TEMP/android-build.log"
+      - name: Record G01 Release metadata
+        if: inputs.configuration == 'Release'
+        run: python -B scripts/compare_apk.py ../dist/android/FrameLine-Release.apk --output ../dist/android/g01.json
       - uses: actions/upload-artifact@v4
+        if: inputs.configuration == 'Release'
+        with:
+          name: FrameLine-android-G01
+          path: dist/android/g01.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.verify_only }}
         with:
           name: FrameLine-android-${{ inputs.configuration }}-apk
           path: |

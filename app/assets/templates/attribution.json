@@ -1,5 +1,6 @@
 {
-  "licenseNote": "样片来自 Pexels，可按 Pexels License 免费使用。署名非强制，此处保留作者、页面与下载地址以便追溯。原图不入库，仓库只保留压缩参考小图与模板 JSON。",
+  "distributionReview": "pending",
+  "licenseNote": "来源为 Pexels，保留作者、来源页面和下载地址。缩略图、参考叠影与可识别人物的产品用途须复核，详见 THIRD_PARTY_NOTICES.md。",
   "photos": [
     {
       "id": "cafe-01",

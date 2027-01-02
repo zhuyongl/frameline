@@ -15,6 +15,7 @@ public class FramelineVisionModule: Module {
   private var lastMessage = "尚未准备姿势识别"
   private var sceneModel: SceneEncoder?
   private var inferenceBusy = false
+  private let sceneQueue = DispatchQueue(label: "frameline.scene", qos: .utility)
 
   public func definition() -> ModuleDefinition {
     Name("FramelineVision")
@@ -45,13 +46,17 @@ public class FramelineVisionModule: Module {
       return self.prepareInternal(pose: pose, scene: scene)
     }
 
+    AsyncFunction("prepareScene") { () -> Bool in
+      return self.prepareInternal(pose: false, scene: true)["sceneReady"] as? Bool ?? false
+    }.runOnQueue(self.sceneQueue)
+
     AsyncFunction("detectPose") { (imagePath: String) -> [String: Any] in
       return self.detectPoseInternal(imagePath)
     }
 
     AsyncFunction("encodeScene") { (imagePath: String) -> [String: Any] in
       return self.encodeSceneInternal(imagePath)
-    }
+    }.runOnQueue(self.sceneQueue)
 
     AsyncFunction("trainedModels") { () -> [String: Any] in
       return [
@@ -183,19 +188,7 @@ public class FramelineVisionModule: Module {
     lock.lock()
     let ready = sceneReady
     let model = sceneModel
-    if inferenceBusy {
-      lock.unlock()
-      return sceneFailure("识别正忙，已跳过这一帧")
-    }
-    inferenceBusy = ready
     lock.unlock()
-
-    defer {
-      lock.lock()
-      if ready { inferenceBusy = false }
-      lock.unlock()
-    }
-
     guard ready, let model else {
       return sceneFailure("场景匹配暂不可用，可手动选模板")
     }
@@ -384,7 +377,13 @@ private final class SceneEncoder {
     environment = env
     session = try ORTSession(env: env, modelPath: url.path, sessionOptions: options)
     guard try session.inputNames() == ["pixel_values"],
-          try session.outputNames() == ["image_embeds"] else { throw SceneError.invalidModel }
+          try session.outputNames() == ["image_embeds"],
+          let blank = NSMutableData(length: 3 * 256 * 256 * MemoryLayout<Float>.size)
+    else { throw SceneError.invalidModel }
+    let probe = try infer(blank)
+    guard abs(probe[198] - 0.413929) < 0.005,
+          abs(probe[277] + 0.388604) < 0.005,
+          abs(probe[65] + 0.365451) < 0.005 else { throw SceneError.invalidModel }
   }
 
   func encode(_ image: UIImage) throws -> [Float] {
@@ -410,6 +409,10 @@ private final class SceneEncoder {
     for i in 0..<plane {
       for channel in 0..<3 { floats[channel * plane + i] = Float(pixels[i * 4 + channel]) / 255 }
     }
+    return try infer(input)
+  }
+
+  private func infer(_ input: NSMutableData) throws -> [Float] {
     let tensor = try ORTValue(tensorData: input, elementType: .float, shape: [1, 3, 256, 256])
     let outputs = try session.run(withInputs: ["pixel_values": tensor],
                                   outputNames: ["image_embeds"], runOptions: nil)

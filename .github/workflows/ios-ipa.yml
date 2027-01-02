@@ -3,6 +3,10 @@ name: Build Unsigned iOS IPA
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: Verify without uploading an installable package
+        type: boolean
+        default: false
       configuration:
         description: Build configuration (Release = standalone offline IPA, Debug = Dev Client)
         required: true
@@ -16,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ipa-${{ github.ref }}
+  group: ios-ipa-${{ github.ref }}-${{ inputs.verify_only }}
   cancel-in-progress: true
 
 jobs:
@@ -142,6 +146,7 @@ jobs:
           ls -lh "$ipa"
 
       - name: Upload IPA and checksum
+        if: ${{ !inputs.verify_only }}
         uses: actions/upload-artifact@v4
         with:
           name: FrameLine-ios-${{ inputs.configuration }}-unsigned-ipa

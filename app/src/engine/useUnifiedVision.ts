@@ -1,13 +1,16 @@
+import { analysisTrace, type TraceSpan } from '../vision/analysisTrace';
 import { useEffect, useRef, useState } from 'react';
-import type { Image } from 'react-native-nitro-image';
+import type { LiveSample } from '../vision/useLiveFrame';
+import { nextTooDark } from '../vision/frameStats';
+import type { FrameSchedulePlan } from '../vision/frameScheduler';
 
 import type { HorizonFeed } from '../camera/useHorizon';
 import type { LockedSubjectPoint } from '../camera/types';
 import type { PoseKeypoint, ResolvedScene } from '../types';
 import { resolveCompositionScorer } from '../vision/compositionScorer';
-import { planFrameTasks } from '../vision/frameScheduler';
+import { createSceneSlot, planFrameTasks } from '../vision/frameScheduler';
 import {
-  prepareRealtime, readPressure,
+  prepareRealtime, prepareScene, readPressure,
   releaseNativeVision,
   scoreCompositionNative,
 } from '../vision/nativeVision';
@@ -132,7 +135,7 @@ function emptyCapabilities() {
 /** 相机开始预览后才按需准备分析模块。不可中断的原生调用结束前不放开在途锁。 */
 export function useUnifiedVision({
   enabled,
-  revision, group, retry, profile, capturing,
+  revision, group, retry, profile, capturing, onProfileFallback,
   paused = false,
   takeSample, cancelSample,
   horizonFeed,
@@ -147,9 +150,10 @@ export function useUnifiedVision({
 }: {
   enabled: boolean;
   revision: string; capturing: boolean; group: Group; retry: number; profile: import('../vision/nativeVision').PoseProfile;
+  onProfileFallback: (profile: import('../vision/nativeVision').PoseProfile) => void;
   paused?: boolean;
   horizonFeed: HorizonFeed;
-  takeSample: () => Promise<Image>;
+  takeSample: (brightnessOnly?: boolean) => Promise<LiveSample>;
   cancelSample: () => void;
   cameraReady: boolean;
   resolvedScene: ResolvedScene;
@@ -162,6 +166,7 @@ export function useUnifiedVision({
 }): UnifiedVisionState {
   const [state, setState] = useState<UnifiedVisionState>(IDLE_UNIFIED);
   const inFlightRef = useRef(false);
+  const sceneSlot = useRef(createSceneSlot()).current;
   const capabilities = useRef(emptyCapabilities());
   const enabledRef = useRef(enabled);
   const pausedRef = useRef(paused);
@@ -197,8 +202,12 @@ export function useUnifiedVision({
   useEffect(() => {
     capabilities.current = emptyCapabilities();
     setState(IDLE_UNIFIED);
-    if (enabled) return () => { void releaseNativeVision(); };
   }, [enabled, retry, group, profile]);
+
+  // 诊断配置切换时保留上一个可用会话，候选模型通过试跑后由原生层交换。
+  useEffect(() => {
+    if (enabled) return () => { void releaseNativeVision(); };
+  }, [enabled, retry, group]);
 
   // 即便下一次原生调用卡住，也不让旧关键点留在画面上。
   useEffect(() => {
@@ -246,6 +255,7 @@ export function useUnifiedVision({
     let sceneFailures = 0;
     let poseRetry = 0, sceneRetry = 0, nextPressure = 0;
     let frameFailures = 0;
+    let sceneLatency = 0;
     let load = INITIAL_LOAD;
     let pressure: Pressure = 'unknown';
     const windowCosts: number[] = [];
@@ -262,6 +272,59 @@ export function useUnifiedVision({
       : 900);
     const stale = () => cancelled || !enabledRef.current || pausedRef.current;
 
+    const sceneFailed = () => {
+      sceneRetry = moduleRetryAt(++sceneFailures, Date.now());
+      embeddingRef.current = null;
+      const sceneReady = capabilities.current.sceneReady && sceneFailures < 3;
+      setState(current => ({ ...current, sceneEmbedding: null, sceneReady, trainedCompositionScore: null }));
+    };
+
+    function launchScene(plan: FrameSchedulePlan, image: Exclude<LiveSample, {meanLuma: number}>,
+      startedAt: number, sampleStart: number, edge: number, span: TraceSpan) {
+      return sceneSlot.start(async valid => {
+        const obsolete = () => !valid() || stale() || capturingRef.current || load.tier !== 0 ||
+          !(plan.runScene && wantSceneRef.current || plan.runCompositionScore && wantScoreRef.current);
+        try {
+          const result = await analyzeLiveFrame(image, plan, obsolete, edge, span?.preprocessed);
+          if (obsolete()) return;
+          sceneLatency = Math.round(result.sceneMs);
+          const elapsed = performance.now() - sampleStart;
+          windowCosts.push(elapsed);
+          if (!result.embedding || !freshPose(true, startedAt, Date.now())) {
+            span?.finish(result.embedding ? 'expired' : 'analysisError', sceneLatency);
+            sceneFailed();
+            return;
+          }
+          let score: number | null = null;
+          if (plan.runCompositionScore && wantScoreRef.current) {
+            const scorer = resolveCompositionScorer({
+              trainedReady: true, native: { scoreComposition: scoreCompositionNative },
+              fallbackScore: () => fallbackScoreRef.current?.() ?? null,
+            });
+            score = (await scorer.score({
+              frame: result.embedding, width: 1, height: 1, sceneEmbedding: result.embedding,
+            })).score;
+          }
+          if (obsolete() || !freshPose(true, startedAt, Date.now())) return;
+          span?.finish('ok', sceneLatency);
+          sceneFailures = sceneRetry = 0;
+          const embedding = plan.runScene && wantSceneRef.current ? result.embedding : null;
+          embeddingRef.current = embedding;
+          setState(current => ({ ...current, sceneReady: true, sceneEmbedding: embedding,
+            lastSceneAt: embedding ? startedAt : current.lastSceneAt, trainedCompositionScore: score,
+            diagnostics: { ...current.diagnostics, sceneLatencyMs: sceneLatency } }));
+        } catch {
+          if (!obsolete()) {
+            span?.finish('analysisError');
+            sceneFailed();
+          }
+        } finally {
+          span?.finish(obsolete() ? 'cancelled' : 'expired');
+          try { image.dispose(); } catch { /* 已归还的帧不再复用 */ }
+        }
+      });
+    }
+
     const scheduleNext = (delayMs: number) => {
       if (cancelled) {
         return;
@@ -274,10 +337,12 @@ export function useUnifiedVision({
       }, delayMs);
     };
 
+    const trace = (task: Parameters<typeof analysisTrace.begin>[0]) => analysisTrace.begin(task, group, load.tier, pressure, profile);
     const runTick = async () => {
       if (stale()) return;
       if (capturingRef.current) { scheduleNext(150); return; }
       if (inFlightRef.current) {
+        trace('scheduler')?.finish('busy');
         samplingRef.current = noteDroppedFrame(samplingRef.current);
         scheduleNext(samplingRef.current.intervalMs);
         return;
@@ -285,9 +350,10 @@ export function useUnifiedVision({
 
       const caps = capabilities.current;
       const start = performance.now();
-      let snapshot: Image | null = null;
+      let snapshot: LiveSample | null = null;
       let stage = 'prepare';
-      let sceneTask = false;
+      let span: TraceSpan;
+      let dispatchedScene = false;
       inFlightRef.current = true;
       try {
         // 先拿到第一轮姿态观测，再为自动推荐加载场景模型。
@@ -298,7 +364,9 @@ export function useUnifiedVision({
           nextPressure = Date.now() + 2000;
         }
         const work = workload(group, load.tier);
+        if (!work.scene) sceneSlot.invalidate();
         if (!work.frames) {
+          if (load.tier === 3) trace('scheduler')?.finish('pressure');
           embeddingRef.current = null;
           if (pressure === 'memory' && caps.checked) {
             capabilities.current = emptyCapabilities();
@@ -318,21 +386,50 @@ export function useUnifiedVision({
         const recommend = !capturingRef.current && canScene && wantSceneRef.current &&
           (freshPose(true, lastPoseAtRef.current, Date.now()) && !failures || !caps.poseReady && caps.poseChecked);
         const need = neededModels(caps, canPose, recommend, canScene && wantScoreRef.current);
-        if (need.prepare && work.pose && (need.pose || need.scene || canScene && wantScoreRef.current)) {
-          sceneTask = need.scene;
-          const prepared = await prepareRealtime(need.pose, need.scene, profile);
+        if (need.scene && !need.pose && !sceneSlot.busy) {
+          sceneSlot.start(async valid => {
+            const loading = trace('prepareScene');
+            try {
+              const ready = await prepareScene();
+              if (stale() || !valid()) return;
+              loading?.finish(ready ? 'ok' : 'unavailable');
+              caps.sceneReady = ready;
+              if (!ready) sceneRetry = moduleRetryAt(++sceneFailures, Date.now());
+              caps.sceneChecked = ready || sceneFailures >= 6;
+              const sceneChecked = caps.sceneChecked;
+              setState(current => ({ ...current, sceneChecked, sceneReady: ready }));
+            } catch {
+              if (!stale() && valid()) {
+                loading?.finish('unavailable');
+                sceneFailed();
+                caps.sceneChecked = sceneFailures >= 6;
+                if (caps.sceneChecked) setState(current => ({ ...current, sceneChecked: true }));
+              }
+            } finally {
+              loading?.finish('cancelled');
+            }
+          });
+        }
+        if (need.prepare && work.pose && (need.pose || !caps.checked && canScene && wantScoreRef.current)) {
+          span = trace('preparePose');
+          const prepared = await prepareRealtime(need.pose, false, profile);
           if (stale()) return;
-          sceneTask = false;
+          if (prepared.retainedProfile && prepared.retainedProfile !== profile) {
+            span?.finish('unavailable');
+            onProfileFallback(prepared.retainedProfile);
+            return;
+          }
+          span?.finish(prepared.poseReady ? 'ok' : 'unavailable');
           caps.checked = true;
           caps.poseChecked ||= need.pose;
-          caps.sceneChecked ||= need.scene || prepared.sceneReady;
+          caps.sceneChecked ||= prepared.sceneReady;
           caps.poseReady = prepared.poseReady;
-          caps.sceneReady = prepared.sceneReady;
+          caps.sceneReady ||= prepared.sceneReady;
           caps.compositionReady = prepared.compositionReady;
           const { poseChecked, sceneChecked } = caps;
           setState(current => ({
             ...current, ready: true, poseChecked, sceneChecked,
-            poseReady: prepared.poseReady, sceneReady: prepared.sceneReady,
+            poseReady: prepared.poseReady, sceneReady: caps.sceneReady,
             poseTowerReady: prepared.poseTowerReady,
             statusText: prepared.poseReady ? null : prepared.message,
           }));
@@ -343,8 +440,8 @@ export function useUnifiedVision({
           enabled: true, inFlight: false, nowMs: now,
           wantBrightness: work.brightness || group === 'C',
           wantPose: canPose && caps.poseReady,
-          wantScene: recommend && caps.sceneReady,
-          wantCompositionScore: canScene && wantScoreRef.current && caps.sceneReady && caps.compositionReady,
+          wantScene: !sceneSlot.busy && recommend && caps.sceneReady,
+          wantCompositionScore: !sceneSlot.busy && canScene && wantScoreRef.current && caps.sceneReady && caps.compositionReady,
           lastBrightnessAtMs: lastBrightnessAtRef.current,
           lastPoseAtMs: lastPoseAtRef.current,
           lastSceneAtMs: lastSceneAtRef.current,
@@ -359,13 +456,25 @@ export function useUnifiedVision({
 
         if (capturingRef.current) return;
         stage = 'frame';
+        span = trace(plan.runPose ? 'pose' : plan.runScene || plan.runCompositionScore ? 'scene'
+          : work.brightness ? 'brightness' : 'frame');
         const startedAt = Date.now();
         const sampleStart = performance.now();
-        snapshot = await takeSample();
+        snapshot = await takeSample(work.brightness && !plan.runPose && !plan.runScene && !plan.runCompositionScore);
         if (stale() || capturingRef.current) return;
+        span?.frame();
         stage = 'analysis';
-        sceneTask = plan.runScene || plan.runCompositionScore;
-        const result = work.brightness ? await analyzeLiveFrame(snapshot, plan, stale, work.edge)
+        if ((plan.runScene || plan.runCompositionScore) && !('meanLuma' in snapshot)) {
+          dispatchedScene = launchScene(plan, snapshot, startedAt, sampleStart, work.edge, span);
+          if (dispatchedScene) {
+            snapshot = null; // 所有权已转交场景任务
+            lastSceneAtRef.current = startedAt;
+            if (plan.runCompositionScore) lastScoreAtRef.current = startedAt;
+            frameFailures = 0;
+          }
+          return;
+        }
+        const result = work.brightness && !('meanLuma' in snapshot) ? await analyzeLiveFrame(snapshot, plan, stale, work.edge, span?.preprocessed)
           : { pose: null, embedding: null, poseMs: 0, sceneMs: 0, frame: null };
         if (stale()) return;
         frameFailures = 0;
@@ -388,37 +497,13 @@ export function useUnifiedVision({
           tracking = selected.status;
         }
 
-        const stats = liveStats(result.frame, selectedKeypoints, tooDarkRef.current);
+        const stats = 'meanLuma' in snapshot
+          ? { tooDark: nextTooDark(tooDarkRef.current, snapshot.meanLuma), headIntrusion: false }
+          : liveStats(result.frame, selectedKeypoints, tooDarkRef.current);
         if (stats) tooDarkRef.current = stats.tooDark;
-        let trainedScore: number | null = null;
-        if (plan.runScene || plan.runCompositionScore) {
-          const completedAt = Date.now();
-          const fresh = freshPose(!!result.embedding, startedAt, completedAt);
-          sceneFailures = fresh ? 0 : sceneFailures + 1;
-          sceneRetry = moduleRetryAt(sceneFailures, completedAt);
-          if (!fresh) embeddingRef.current = null;
-          lastSceneAtRef.current = startedAt;
-          if (plan.runCompositionScore) lastScoreAtRef.current = startedAt;
-          if (fresh && plan.runScene) embeddingRef.current = result.embedding;
-          if (fresh && result.embedding && plan.runCompositionScore && wantScoreRef.current) {
-            const scorer = resolveCompositionScorer({
-              trainedReady: true,
-              native: { scoreComposition: scoreCompositionNative },
-              fallbackScore: () => fallbackScoreRef.current?.() ?? null,
-            });
-            const scored = await scorer.score({
-              frame: result.embedding, width: 1, height: 1, sceneEmbedding: result.embedding,
-            });
-            if (stale()) return;
-            if (freshPose(true, startedAt, Date.now())) trainedScore = scored.score;
-          }
-        }
         const end = performance.now();
         const elapsed = end - sampleStart;
-        // 低频场景编码的耗时计入过载保护，不永久拉长姿态采样周期。
-        samplingRef.current = sceneTask
-          ? { ...samplingRef.current, processedFrames: samplingRef.current.processedFrames + 1 }
-          : adaptSamplingInterval(samplingRef.current, elapsed);
+        samplingRef.current = adaptSamplingInterval(samplingRef.current, elapsed);
         if (plan.runPose) failures = poseOk ? 0 : failures + 1;
         else if (!wantPoseRef.current) failures = 0;
         if (plan.runPose) poseRetry = moduleRetryAt(failures, Date.now());
@@ -437,7 +522,7 @@ export function useUnifiedVision({
           windowCount = 0;
         }
         const diagnostics = diagnosticsFrom(samplingRef.current,
-          Math.round(result.poseMs), Math.round(result.sceneMs), Math.round(elapsed));
+          Math.round(result.poseMs), sceneLatency, Math.round(elapsed));
         diagnostics.sampleIntervalMs = activeInterval();
         diagnostics.validPoseHz = validPoseHz;
         diagnostics.analysisP95Ms = latencyP95(latencies);
@@ -447,6 +532,8 @@ export function useUnifiedVision({
         diagnostics.pressure = pressure;
         diagnostics.latencySamples = latencies.length;
         const embedding = canScene && wantSceneRef.current ? embeddingRef.current : null;
+        span?.finish(!plan.runPose || poseOk ? 'ok' : pose?.ok ? 'expired' : 'analysisError',
+          plan.runPose ? result.poseMs : undefined);
         const measuredHz = sampleHz;
         const consecutiveFailures = failures;
         const sceneReady = canScene && caps.sceneReady && sceneFailures < 3;
@@ -458,8 +545,7 @@ export function useUnifiedVision({
           tracking: plan.runPose ? tracking : current.tracking,
           poses: plan.runPose ? poses : current.poses,
           sceneEmbedding: embedding,
-          trainedCompositionScore: !sceneReady ? null : plan.runCompositionScore ? trainedScore : current.trainedCompositionScore,
-          lastSceneAt: plan.runScene && embedding ? startedAt : current.lastSceneAt,
+          trainedCompositionScore: sceneReady ? current.trainedCompositionScore : null,
           tooDark: stats?.tooDark ?? current.tooDark,
           headIntrusion: stats?.headIntrusion ?? false,
           statusText: plan.runPose ? (pose?.message || null) : current.statusText,
@@ -468,14 +554,7 @@ export function useUnifiedVision({
         }));
       } catch (error) {
         if (stale()) return;
-        if (sceneTask) {
-          sceneRetry = moduleRetryAt(++sceneFailures, Date.now());
-          embeddingRef.current = null;
-          lastSceneAtRef.current = Date.now();
-          const sceneReady = caps.sceneReady && sceneFailures < 3;
-          setState(current => ({ ...current, sceneEmbedding: null, sceneReady, trainedCompositionScore: null }));
-          return;
-        }
+        span?.finish(stage === 'frame' ? 'frameError' : 'analysisError');
         frameFailures++;
         failures++;
         if (failures <= 3) console.warn('[FrameLineVision]', stage, failures,
@@ -488,10 +567,11 @@ export function useUnifiedVision({
           sampleHz: 0, consecutiveFailures,
         }));
       } finally {
+        if (!dispatchedScene) span?.finish('cancelled');
         try { snapshot?.dispose(); } catch { /* 释放异常也必须解锁调度器 */ }
         inFlightRef.current = false;
         if (!stale()) {
-          if (frameFailures < 6) scheduleNext(nextSampleDelay(activeInterval(), performance.now() - start,
+          if (frameFailures < 6) scheduleNext(dispatchedScene ? 80 : nextSampleDelay(activeInterval(), performance.now() - start,
             frameFailures || (poseRetry ? 0 : failures)));
         }
       }
@@ -500,10 +580,11 @@ export function useUnifiedVision({
     scheduleNext(350);
     return () => {
       cancelled = true;
+      sceneSlot.invalidate();
       cancelSample();
       if (timer) clearTimeout(timer);
     };
-  }, [cameraReady, takeSample, cancelSample, enabled, paused, revision, horizonFeed, group, retry, profile]);
+  }, [cameraReady, takeSample, cancelSample, sceneSlot, enabled, paused, revision, horizonFeed, group, retry, profile, onProfileFallback]);
 
   return state;
 }

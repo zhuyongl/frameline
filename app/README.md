@@ -159,7 +159,7 @@ adb shell dumpsys battery
 
 ## iOS 真机打包与自签
 
-`3ccfc7f` 的历史 IPA 仅用于 Apple Vision 和缺模型降级对照。Build 3 在 macOS 执行 `node scripts/fetch-models.mjs --ios` 后再进行 iOS Prebuild、`pod install` 与归档，工作流已包含这些步骤。
+`3ccfc7f` 的历史 IPA 仅用于 Apple Vision 和缺模型降级对照。从 Build 3 起，在 macOS 执行 `node scripts/fetch-models.mjs --ios` 后再进行 iOS Prebuild、`pod install` 与归档，工作流已包含这些步骤。
 
 ### 1. GitHub Actions 生成未签名 IPA
 
@@ -195,6 +195,13 @@ if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $expected) { throw 'IPA 校�
 | 无场景模型时导入私人参考 | Apple Vision 正常时可手选、叠影、重启恢复和删除。待编码条目不进入自动推荐 |
 
 记录提交号、设备、iOS 版本、IPA 哈希、有效帧频、延迟、温升和异常日志。详细分工见[Phase 1 计划](../docs/ROADMAP.md#stage-1)。 Phase 2 复查新帧、资源释放和恢复，Phase 6 换用正式候选包重复走查。
+
+### Build 4 开发验证
+
+- 在“更多”打开性能压测浮层。A～G 组按原方案逐项测试。导出时由系统分享面板发送 JSON。每次最多保留 240 条内存记录，关闭或清空即丢弃，进行中的任务不会回填旧记录。
+- 每条记录给出相对时间、测试组、配置、压力、降级级别和任务状态。取帧、预处理、推理及总耗时单位为 ms。总耗时包含调度开销。Android 亮度直采计入取帧，回退转换另计。按组和任务统计成功样本的 P50/P95，失败、过期、取消、未返回分别计数。这里的频率不代表预览 FPS。
+- 两个 GitHub 工作流都可选 `verify_only`，只验证构建，不上传安装包。普通测试包默认行为保留。执行前阅读[第三方许可](../THIRD_PARTY_NOTICES.md)。正式分发审计使用 `python -B scripts/release_audit.py --distribution`。
+- G01 在干净的同一提交构建本地 Android Release。下载同一 SHA 的 Actions 产物 `FrameLine-android-G01`，解压到仓库的 `dist/cloud`。在 app 下运行 `python -B scripts/compare_apk.py ../dist/android/FrameLine-Release.apk --output ../dist/local.json --compare ../dist/cloud/g01.json`。检查版本、ABI、签名证书、JS、模型及整包 SHA-256。不同构建机使用不同调试证书，包摘要可不同。JS 差异须单独核查。
 
 <a id="model-release"></a>
 

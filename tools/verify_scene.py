@@ -29,6 +29,11 @@ def verify():
         raise ValueError("invalid template embeddings")
     rows = []
     with MobileClipEncoder(model) as encoder:
+        blank = np.zeros((256, 256, 3), dtype=np.uint8)
+        probe = encoder.encode(LoadedImage(model, 256, 256, blank))
+        for component, expected in spec["probe"]["normalized"].items():
+            if not abs(probe[int(component)] - expected) < spec["probe"]["tolerance"]:
+                raise ValueError("MobileCLIP startup probe mismatch")
         for item in items:
             path = folder / item["thumbUri"]
             with Image.open(path) as source:
@@ -40,7 +45,7 @@ def verify():
                              embedding=vector, top3=top))
     hits = sum(row["id"] in row["top3"] for row in rows)
     print(f"Desktop thumbnail retrieval: {hits}/{len(rows)} self hits in Top-3")
-    if len({r["top3"][0] for r in rows}) == 1 or not hits:
+    if len({r["top3"][0] for r in rows}) == 1 or hits != len(items):
         raise ValueError("constant or unrelated retrieval")
     return dict(model=spec["sha256"], index=hashlib.sha256(index).hexdigest(), rows=rows)
 

@@ -10,7 +10,9 @@
 
 ## 上篇 · v1.0 端侧场景模型补齐与共用导出工具
 
-**当前状态**　Android 已有 MediaPipe Full 和 MobileCLIP-S0，iOS 使用 Apple Vision 且 Build 3 已接入同一份 MobileCLIP-S0 ONNX（待 macOS 构建与双端验证；Build 2 IPA 未带场景权重，仅供降级对照）。v1.0 正式版要求双端离线场景匹配；新增实时负载前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图能力在 v1.0 固定使用几何规则与参考叠影，AI 构图建议框留到 [v1.5 路线 D](#upgrade)。
+**使用范围**　先核对[权重和素材许可](../THIRD_PARTY_NOTICES.md)。尚无 MobileCLIP-S0 产品使用许可依据。
+
+**当前状态**　Android 已有 MediaPipe Full 和 MobileCLIP-S0，iOS 使用 Apple Vision 且 Build 3 已接入同一份 MobileCLIP-S0 ONNX（已通过 macOS 原生构建，待双端实测。Build 2 IPA 未带场景权重，仅供降级对照）。v1.0 正式版要求双端离线场景匹配；新增实时负载前需要拿到[2.5 姿态对照](ROADMAP.md#p25)与[2.7 性能基线](ROADMAP.md#p27)。构图能力在 v1.0 固定使用几何规则与参考叠影，AI 构图建议框留到 [v1.5 路线 D](#upgrade)。
 
 Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VIDEO。详见[构建与测试](../app/README.md#diagnostic-build)。Release 忽略旧自训练头，A/B 对照仅在 Debug 启用。
 
@@ -33,7 +35,7 @@ Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VID
 
 ### Phase 3.5 · iOS MobileCLIP-S0 离线场景匹配
 
-**目标与现状**　用同一场景特征空间检索内置和私人姿势模板。智能模式判断是否有人仍靠姿态观测。Build 3 两端共用 ONNX 权重，已接入 Release 验包。iOS 待编译，双端待同图验证。交付条件见[开发清单](ROADMAP.md#phase-3-5)。
+**目标与现状**　用同一场景特征空间检索内置和私人姿势模板。智能模式判断是否有人仍靠姿态观测。Build 3 两端共用 ONNX 权重，已接入 Release 验包。Build 3 已验包，双端待同图验证。Build 4 在启用前增加固定输入校验。交付条件见[开发清单](ROADMAP.md#phase-3-5)。
 
 #### 从 Android 基准到离线 IPA
 

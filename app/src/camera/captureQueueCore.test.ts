@@ -227,3 +227,31 @@ describe('bounded capture save queue', () => {
     assert.equal(next.find((x) => x.shotId === 'd')?.status, 'retryable');
   });
 });
+
+it('preserves the only original after storage fills up and permission is later revoked', async () => {
+  let granted = true, writes = 0;
+  const { deps, files } = makeDeps({
+    async ensurePermission() { return { granted, needsSettings: !granted }; },
+    async cropToAspect() { throw Error('ENOSPC'); },
+    async saveToLibrary(uri) {
+      assert.equal(uri, 'file:///doc/shots/s1.jpg');
+      if (++writes === 1) throw Error('ENOSPC');
+    },
+  });
+  const queue = new CaptureQueueController(deps);
+  await queue.enqueue(makeRecord('s1'));
+  await queue.drain();
+  const recovered = reconcileOnRestart(queue.snapshot(), files);
+  assert.equal(recovered.next[0]?.status, 'needsCheck');
+  assert.ok(files.has('shots/s1.jpg'));
+  granted = false;
+  await queue.retry('s1');
+  await queue.drain();
+  assert.equal(writes, 1);
+  assert.ok(files.has('shots/s1.jpg'));
+  granted = true;
+  await queue.retry('s1');
+  await queue.drain();
+  assert.equal(writes, 2);
+  assert.equal(files.has('shots/s1.jpg'), false);
+});

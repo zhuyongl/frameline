@@ -2,12 +2,14 @@
   {
     "name": "pose_landmarker_full.task",
     "task": "pose",
+    "licenseUrl": "https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE",
     "version": "float16/1",
     "platforms": ["android"],
     "runtime": "MediaPipe Pose Landmarker",
     "input": "upright RGB",
     "output": "33 normalized landmarks per person, maximum 4",
-    "distributionReview": "pending",
+    "distributionReview": "approved",
+    "evidenceRef": "https://github.com/google-ai-edge/mediapipe/issues/6438",
     "sha256": "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1",
     "urls": [
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
@@ -17,13 +19,15 @@
   {
     "name": "mobileclip_s0_vision.onnx",
     "task": "scene",
+    "licenseUrl": "https://huggingface.co/apple/MobileCLIP-S0/blob/main/LICENSE",
     "version": "mobileclip-s0:17d3c037b1d488c1:rgb256-v1",
     "platforms": ["android", "ios"],
     "runtime": "ONNX Runtime 1.24.3",
     "input": "pixel_values float32[1,3,256,256] RGB shortest edge 256 center crop /255",
     "output": "image_embeds float32[1,512] L2 normalized by adapter",
+    "probe": { "input": "zeros", "tolerance": 0.005, "normalized": { "198": 0.413929, "277": -0.388604, "65": -0.365451 } },
     "fixture": "tools/verify_scene.py",
-    "distributionReview": "pending",
+    "distributionReview": "research-only",
     "sha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0",
     "urls": [
       "https://huggingface.co/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/onnx/vision_model.onnx",

@@ -1,3 +1,4 @@
+import { prepareDiagnosticProfile, type PoseProfile } from './poseProfile';
 import { Platform } from 'react-native';
 import type { NativeRealtimeResult, NativeTrainedModelsResult } from '../../modules/frameline-vision/src/FramelineVisionModule';
 
@@ -6,6 +7,7 @@ import { POSE_KEYPOINT_COUNT } from '../types';
 import { parsePoseList } from './poseSelect';
 
 export interface VisionPrepareResult {
+  retainedProfile?: PoseProfile;
   poseReady: boolean;
   sceneReady: boolean;
   message: string;
@@ -24,13 +26,15 @@ export interface VisionSceneResult {
   message: string;
 }
 
-export type PoseProfile = 'full' | 'lite' | 'full-video' | 'lite-video';
+export type { PoseProfile } from './poseProfile';
 interface NativeVisionModule {
   hasLite?(): Promise<boolean>;
   prepareProfile?(pose: boolean, scene: boolean, profile: PoseProfile): Promise<VisionPrepareResult & NativeTrainedModelsResult>;
   resourcePressure?(): Promise<import('./loadPolicy').Pressure>;
   clearModelCache?(): Promise<boolean>;
   prepareRealtime?(pose: boolean, scene: boolean): Promise<VisionPrepareResult & NativeTrainedModelsResult>;
+  prepareScene?(): Promise<boolean>;
+  analyzeSceneRgba?(pixels: Uint8Array, width: number, height: number): Promise<NativeRealtimeResult>;
   analyzeRgba?(pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean): Promise<NativeRealtimeResult>;
   prepare(): Promise<{ poseReady: boolean; sceneReady: boolean; message: string }>;
   detectPose(imagePath: string): Promise<{
@@ -108,12 +112,23 @@ export async function prepareRealtime(pose: boolean, scene: boolean, profile: Po
     if (!nativeModule?.prepareRealtime || !nativeModule.analyzeRgba) {
       throw new Error('当前原生包不支持内存帧，请更新安装包');
     }
-    if (profile !== 'full' && nativeModule.prepareProfile) return nativeModule.prepareProfile(pose, scene, profile);
+    if (pose && profile !== 'full') {
+      const adapter = nativeModule;
+      return prepareDiagnosticProfile(
+        () => adapter.prepareProfile?.(pose, scene, profile) ?? Promise.resolve(undefined),
+        () => adapter.prepareRealtime!(pose, scene),
+      );
+    }
     return nativeModule.prepareRealtime(pose, scene);
   }
   if (nativeModule?.prepareRealtime) return nativeModule.prepareRealtime(pose, scene);
   const ready = await prepareNativeVision();
   return { ...ready, compositionReady: false, poseTowerReady: false };
+}
+
+export async function prepareScene() {
+  if (nativeModule?.prepareScene) return nativeModule.prepareScene();
+  return (await prepareRealtime(false, true)).sceneReady;
 }
 
 function validScene(values?: number[]) {
@@ -124,7 +139,9 @@ export async function analyzeRgba(
   pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean,
 ) {
   if (!nativeModule?.analyzeRgba) throw new Error('当前设备不支持内存帧');
-  const result = await nativeModule.analyzeRgba(pixels, width, height, pose, scene);
+  const result = scene && !pose && nativeModule.analyzeSceneRgba
+    ? await nativeModule.analyzeSceneRgba(pixels, width, height)
+    : await nativeModule.analyzeRgba(pixels, width, height, pose, scene);
   const raw = result.pose;
   const poses = raw?.ok ? parsePoseList(raw.poses, raw.keypoints) : [];
   const vector = result.scene?.embedding;

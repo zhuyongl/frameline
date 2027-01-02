@@ -1,4 +1,5 @@
 /** 仅供离线回放与候选模型验收。未批准的模型没有进入实时取景的入口。 */
+export const FRAMING_CONTRACT_VERSION = 1 as const;
 export type Box = readonly [number, number, number, number];
 type Stamp = { sessionId: string; revision: number; frameId: number };
 export type FramingRequest = Stamp & {
@@ -8,10 +9,40 @@ export type FramingRequest = Stamp & {
 export type FramingEvaluationResult = Stamp & {
   decision: 'keep' | 'refine' | 'unknown' | 'reframe';
   bestCropBox?: Box;
+  fullFrameScore?: number;
+  bestCropScore?: number;
+  confidence?: number;
   reason?: 'unsupported' | 'timeout' | 'invalid' | 'subjectCut' | 'lowConfidence' | 'aspectMismatch';
 };
 export interface IFramingEvaluator {
+  readonly version: typeof FRAMING_CONTRACT_VERSION;
   evaluate(request: FramingRequest): Promise<FramingEvaluationResult>;
+}
+
+/** 离线适配器边界。过期帧不覆盖新提示，畸形结果不能进入绘制。 */
+export async function evaluateFraming(evaluator: IFramingEvaluator, request: FramingRequest,
+  isCurrent: () => boolean): Promise<FramingEvaluationResult | null> {
+  const { sessionId, revision, frameId, targetAspect } = request;
+  const unknown = (reason: NonNullable<FramingEvaluationResult['reason']>): FramingEvaluationResult =>
+    ({ sessionId, revision, frameId, decision: 'unknown', reason });
+  if (!isCurrent()) return null;
+  if (evaluator.version !== FRAMING_CONTRACT_VERSION) return unknown('unsupported');
+  if (targetAspect.length !== 2 || targetAspect.some(n => !Number.isFinite(n) || n <= 0)) return unknown('aspectMismatch');
+  try {
+    const result = await evaluator.evaluate(request);
+    if (!isCurrent() || result.sessionId !== sessionId || result.revision !== revision || result.frameId !== frameId) return null;
+    const { confidence, bestCropBox: box, decision } = result;
+    if (!['unknown', 'keep', 'refine', 'reframe'].includes(decision) ||
+        [result.fullFrameScore, result.bestCropScore, confidence].some(v => v !== undefined && !Number.isFinite(v)) ||
+        (confidence !== undefined && (confidence < 0 || confidence > 1))) return unknown('invalid');
+    if (decision === 'unknown') return unknown(result.reason ?? 'unsupported');
+    if (decision !== 'refine') return { sessionId, revision, frameId, decision, confidence };
+    if (!box || !valid(box)) return unknown('invalid');
+    if (Math.abs((box[2] - box[0]) - (box[3] - box[1])) > 1e-5) return unknown('aspectMismatch');
+    return result;
+  } catch {
+    return isCurrent() ? unknown('invalid') : null;
+  }
 }
 
 type Crop = Stamp & {
@@ -61,12 +92,14 @@ export function evaluateCrop(c: Context, candidate: Crop): FramingEvaluationResu
   if (s && (!valid(s) || x > s[0] || y > s[1] || r < s[2] || b < s[3])) return reject('subjectCut');
   if (!c.stable) return reject('lowConfidence');
   let improved = true;
+  let scores: Pick<FramingEvaluationResult, 'fullFrameScore' | 'bestCropScore'> = {};
   if (candidate.source === 'GAIC') {
     const { fullFrameScore: full, bestCropScore: best } = candidate;
     if (![full,best,c.margin].every(Number.isFinite) || c.margin! < 0) return reject('invalid');
     improved = best! - full! > c.margin!;
+    scores = { fullFrameScore: full, bestCropScore: best };
   }
   const shift = Math.max(Math.abs((x+r)/2-.5), Math.abs((y+b)/2-.5));
   const changed = (r-x)*(b-y) < .72 || shift > .05;
-  return changed && improved ? { ...stamp, decision:'refine', bestCropBox: box } : { ...stamp, decision:'keep' };
+  return changed && improved ? { ...stamp, ...scores, decision:'refine', bestCropBox: box } : { ...stamp, ...scores, decision:'keep' };
 }

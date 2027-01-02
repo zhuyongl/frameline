@@ -1,9 +1,10 @@
+import { createAnalysisTrace } from './analysisTrace';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { ASPECT_RATIOS, cropRectForAspect, previewAspectValue } from '../camera/aspect';
-import { planFrameTasks } from './frameScheduler';
-import { analysisSize, createFrameRequest, visibleFrameRect } from './frameRequest';
+import { createSceneSlot, planFrameTasks } from './frameScheduler';
+import { analysisSize, createFrameRequest, sampleYPlane, visibleFrameRect } from './frameRequest';
 
 describe('camera frame handoff', () => {
   it('bounds Android analysis memory without upscaling or distorting the image', () => {
@@ -176,4 +177,70 @@ describe('unified frame scheduler', () => {
       runCompositionScore: false,
     });
   });
+});
+
+it('samples the visible Y plane with row padding and limited range', () => {
+  const bytes = new Uint8Array(40 * 16).fill(235);
+  for (let y = 0; y < 16; y++) bytes.fill(16, y * 40 + 8, y * 40 + 24);
+  assert.equal(sampleYPlane(bytes, 40, 32, 16, 1, true), 0);
+  assert.equal(sampleYPlane(bytes, 40, 32, 16, 1, false), 16);
+  assert.equal(sampleYPlane(bytes, 40, 32, 16, 2, true), 127.5);
+  assert.equal(sampleYPlane(bytes.slice(0, 300), 40, 32, 16, 2, false), null);
+});
+
+it('keeps pose scheduling available while slow or cancelled scenes finish', async () => {
+  const slot = createSceneSlot();
+  let resolve!: () => void;
+  let published = false;
+  const work = new Promise<void>(done => { resolve = done; });
+  assert.ok(slot.start(async valid => { await work; published = valid(); }));
+  assert.equal(slot.busy, true);
+  slot.invalidate();
+  assert.equal(slot.start(async () => {}), false);
+  resolve();
+  await new Promise<void>(done => setImmediate(done));
+  assert.equal(published, false);
+  assert.equal(slot.busy, false);
+});
+
+it('keeps pending and failed work separate from valid latency percentiles', () => {
+  let time = 0;
+  const log = createAnalysisTrace(() => time);
+  const start = () => log.begin('pose', 'G', 0, 'normal');
+  assert.equal(start(), undefined);
+  log.setEnabled(true);
+  const first = start()!;
+  time += 7;
+  first.frame();
+  time += 9;
+  first.preprocessed();
+  time += 12;
+  first.finish('ok', 12);
+  const late = start()!;
+  time += 5000;
+  late.finish('expired');
+  late.finish('ok');
+  const pending = start()!;
+  const result = log.snapshot();
+  assert.equal(result.entries[0]?.preprocessMs, 9);
+  assert.deepEqual(result.summary, [{ key: 'G/pose', counts: { ok: 1, expired: 1, pending: 1 }, p50Ms: 28, p95Ms: 28 }]);
+  log.clear();
+  pending.finish('ok');
+  assert.equal(log.snapshot().entries.length, 0);
+  for (let i = 0; i < 250; i++) start()?.finish('frameError');
+  assert.equal(log.snapshot().discarded, 10);
+  assert.equal(log.snapshot().summary[0]?.p95Ms, null);
+  log.setEnabled(false);
+  assert.equal(log.snapshot().entries.length, 0);
+});
+
+it('recovers after a broken camera signal and ignores failed late disposal', async () => {
+  let broken = true;
+  const request = createFrameRequest(() => { if (broken) throw Error(); });
+  await assert.rejects(request.take());
+  broken = false;
+  const next = request.take();
+  request.accept(1, { dispose() { throw Error(); } });
+  request.accept(2, { dispose() {} });
+  await next;
 });

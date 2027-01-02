@@ -15,6 +15,10 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.io.FileInputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -30,13 +34,15 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 
 class FramelineVisionModule : Module() {
   private var poseLandmarker: PoseLandmarker? = null
-  private var ortEnv: OrtEnvironment? = null
+  private val sceneQueue = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val sceneLock = Any()
+  @Volatile private var ortEnv: OrtEnvironment? = null
   private var ortSession: OrtSession? = null
   private var compositionSession: OrtSession? = null
   private var poseTowerSession: OrtSession? = null
   private var sceneProjSession: OrtSession? = null
   private var poseReady = false
-  private var sceneReady = false
+  @Volatile private var sceneReady = false
   private var compositionReady = false
   private var poseTowerReady = false
   private var poseProfile = "full"
@@ -96,6 +102,22 @@ class FramelineVisionModule : Module() {
       prepareInternal(pose, scene, allowDownload = false)
     }
 
+    AsyncFunction("prepareScene") {
+      synchronized(sceneLock) {
+        val context = appContext.reactContext
+        if (context != null && !sceneReady) {
+          val dir = File(context.filesDir, "frameline-models").apply { mkdirs() }
+          val file = File(dir, CLIP_FILENAME)
+          sceneReady = verifiedAsset(context, file, CLIP_SHA, emptyList()) && loadClip(file)
+        }
+        sceneReady
+      }
+    }.runOnQueue(sceneQueue)
+
+    AsyncFunction("analyzeSceneRgba") { pixels: ByteArray, width: Int, height: Int ->
+      analyzeRgba(pixels, width, height, false, true)
+    }.runOnQueue(sceneQueue)
+
     AsyncFunction("analyzeRgba") { pixels: ByteArray, width: Int, height: Int, pose: Boolean, scene: Boolean ->
       analyzeRgba(pixels, width, height, pose, scene)
     }
@@ -134,6 +156,7 @@ class FramelineVisionModule : Module() {
     }
 
     OnDestroy {
+      sceneQueue.cancel()
       releaseInternal()
     }
   }
@@ -172,7 +195,8 @@ class FramelineVisionModule : Module() {
       loadTrainedModels(modelsDir)
       trainedChecked = true
     }
-    if (wantScene && !sceneReady) {
+    if (wantScene && !sceneReady) synchronized(sceneLock) {
+      if (sceneReady) return@synchronized
       val file = File(modelsDir, CLIP_FILENAME)
       sceneReady = verifiedAsset(context, file, CLIP_SHA, if (allowDownload) CLIP_URLS else emptyList()) && loadClip(file)
       android.util.Log.i("FrameLineVision", "scene ready=$sceneReady")
@@ -184,12 +208,11 @@ class FramelineVisionModule : Module() {
       else -> "姿势识别暂不可用，仍可手动选模板拍照"
     }
     if (wantPose && poseReady && poseProfile != profile) {
-      return statusMap("姿态模型切换失败，请切回 $poseProfile") + mapOf("poseReady" to false)
+      return statusMap("姿态模型切换失败，已保留 $poseProfile") + mapOf("retainedProfile" to poseProfile)
     }
     return statusMap(lastMessage)
   }
 
-  @Synchronized
   private fun analyzeRgba(
     pixels: ByteArray, width: Int, height: Int, pose: Boolean, scene: Boolean,
   ): Map<String, Any?> {
@@ -274,16 +297,12 @@ class FramelineVisionModule : Module() {
     }
   }
 
-  @Synchronized
-  private fun encodeSceneInternal(imagePath: String?, frame: Bitmap? = null): Map<String, Any?> {
+  private fun encodeSceneInternal(imagePath: String?, frame: Bitmap? = null): Map<String, Any?> = synchronized(sceneLock) {
     if (!sceneReady || ortSession == null || ortEnv == null) {
       return sceneFailure("场景匹配暂不可用，可手动选模板")
     }
-    if (!inferenceBusy.compareAndSet(false, true)) {
-      return sceneFailure("识别正忙，已跳过这一帧")
-    }
     var bitmap: Bitmap? = null
-    return try {
+    try {
       bitmap = frame ?: imagePath?.let(::decodeUprightBitmap) ?: return sceneFailure("这一帧看不清，请再对准一些")
       val tensorData = clipTensor(bitmap)
       if (frame == null) recycleQuietly(bitmap)
@@ -309,7 +328,6 @@ class FramelineVisionModule : Module() {
       sceneFailure("场景匹配暂时失败，可手动选模板")
     } finally {
       if (frame == null) recycleQuietly(bitmap)
-      inferenceBusy.set(false)
     }
   }
 
@@ -336,11 +354,11 @@ class FramelineVisionModule : Module() {
     } catch (_: Throwable) {
     }
     poseLandmarker = null
-    try {
-      ortSession?.close()
-    } catch (_: Throwable) {
+    synchronized(sceneLock) {
+      sceneReady = false
+      closeSession(ortSession)
+      ortSession = null
     }
-    ortSession = null
     closeSession(compositionSession)
     compositionSession = null
     closeSession(poseTowerSession)
@@ -348,7 +366,6 @@ class FramelineVisionModule : Module() {
     closeSession(sceneProjSession)
     sceneProjSession = null
     poseReady = false
-    sceneReady = false
     compositionReady = false
     poseTowerReady = false
   }
@@ -370,7 +387,22 @@ class FramelineVisionModule : Module() {
         .setMinTrackingConfidence(0.35f)
         .build()
       val previous = poseLandmarker
-      poseLandmarker = PoseLandmarker.createFromOptions(context, options)
+      val candidate = PoseLandmarker.createFromOptions(context, options)
+      try {
+        val blank = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        try {
+          val probe = BitmapImageBuilder(blank).build()
+          try {
+            val response = if (profile.endsWith("-video")) candidate.detectForVideo(probe, 0L)
+              else candidate.detect(probe)
+            require(response.landmarks().all { it.size == 33 })
+          } finally { probe.close() }
+        } finally { recycleQuietly(blank) }
+      } catch (error: Throwable) {
+        runCatching { candidate.close() }
+        throw error
+      }
+      poseLandmarker = candidate
       poseProfile = profile
       lastVideoMs = -1L
       runCatching { previous?.close() }
@@ -384,23 +416,37 @@ class FramelineVisionModule : Module() {
     if (!modelFile.exists()) {
       return false
     }
-    var options: OrtSession.SessionOptions? = null
+    var candidate: OrtSession? = null
     return try {
-      ortSession?.close()
       val env = OrtEnvironment.getEnvironment()
+      OrtSession.SessionOptions().use { options ->
+        options.setIntraOpNumThreads(2)
+        val next = env.createSession(modelFile.absolutePath, options)
+        candidate = next
+        require(next.inputNames == setOf("pixel_values") && next.outputNames == setOf("image_embeds"))
+        val blank = java.nio.FloatBuffer.allocate(3 * 256 * 256)
+        OnnxTensor.createTensor(env, blank, longArrayOf(1, 3, 256, 256)).use { tensor ->
+          next.run(mapOf("pixel_values" to tensor)).use { result ->
+            val raw = result[0].value
+            require(raw is Array<*> && raw.size == 1 && raw[0] is FloatArray)
+            val vector = l2Normalize(raw[0] as FloatArray)
+            require(vector.size == 512 && vector.all { it.isFinite() } &&
+              kotlin.math.abs(vector[198] - 0.413929f) < 0.005f &&
+              kotlin.math.abs(vector[277] + 0.388604f) < 0.005f &&
+              kotlin.math.abs(vector[65] + 0.365451f) < 0.005f)
+          }
+        }
+      }
+      val previous = ortSession
       ortEnv = env
-      options = OrtSession.SessionOptions()
-      options.setIntraOpNumThreads(2)
-      ortSession = env.createSession(modelFile.absolutePath, options)
+      ortSession = candidate
+      candidate = null
+      closeSession(previous)
       true
     } catch (_: Throwable) {
-      ortSession = null
       false
     } finally {
-      try {
-        options?.close()
-      } catch (_: Throwable) {
-      }
+      closeSession(candidate)
     }
   }
 

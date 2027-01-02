@@ -6,7 +6,9 @@
 
 [核心亮点](#highlights) · [项目架构](#architecture) · [开发进度](#progress) · [快速开始](#quick-start) · [文档与图册](#docs)
 
-> **当前开发版本为 `1.0.0 (3)`。** [Build 2 双端基线包](docs/ROADMAP.md#android-build)保留作对照。Build 3 修正 Android 场景输入类型，iOS 接入同一份 ONNX 权重，待 macOS 原生构建与双端真机验收。故障机退出原因仍待确认。
+> **当前开发版本为 `1.0.0 (4)`。** 详见[构建和验证记录](docs/ROADMAP.md#build-4)。[Build 3](docs/ROADMAP.md#build-3) 已完成双端验包。真机、故障机退出原因和正式签名待验。
+>
+> **分发限制**　MobileCLIP-S0 权重协议排除产品开发，Pexels 模板仍需核实具体用途。取得适用许可或完成资源替换前，暂停产品用途和公开分发。见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 <a id="highlights"></a>
 
@@ -69,7 +71,7 @@ flowchart TD
 | 能力 | Android | iOS |
 | --- | --- | --- |
 | 人体姿态 | MediaPipe Pose Landmarker Full | 系统 Apple Vision |
-| 场景匹配 | Release 内置 MobileCLIP-S0，ONNX Runtime 推理，待真机验证 | 已接入同版 ONNX Runtime 和离线权重，[Phase 3.5](docs/ROADMAP.md#phase-3-5) 待编译和对照 |
+| 场景匹配 | Release 内置 MobileCLIP-S0，ONNX Runtime 推理，待真机验证 | 已接入同版 ONNX Runtime 和离线权重，[Phase 3.5](docs/ROADMAP.md#phase-3-5) 待双端同图实测 |
 | 构图建议 | v1.0 固定使用几何规则与参考叠影；AI 构图框留至 v1.5 路线 D | 同左 |
 | 实时分析 | 使用内存帧，推理图像长边最多 480 像素，省去预览截图和临时 JPEG | 已按需取帧，视觉推理仍经 JPEG 文件中转 |
 
@@ -120,7 +122,7 @@ Release 包位于仓库根目录的 `dist/android/FrameLine-Release.apk`，同�
 
 ### iOS 云端打包与自签
 
-Build 3 的工作流会校验并打包 MobileCLIP-S0，Release 缺少模型或摘要不符会中止上传。详见[双端验包要求](app/README.md#model-release)。
+从 Build 3 起，工作流会校验并打包 MobileCLIP-S0，Release 缺少模型或摘要不符会中止上传。详见[双端验包要求](app/README.md#model-release)。
 
 1. 确保[工作流](.github/workflows/ios-ipa.yml)及完整应用已在默认分支。进入 **Actions → Build Unsigned iOS IPA** 触发 Release，使用 macOS 26 与 Xcode 26.6。
 2. 下载 Artifact ZIP，将未签名 IPA 和校验文件一起解压到仓库根目录下的 `dist/ios/`，核对 `FrameLine-unsigned-Release.ipa` 的 SHA-256。
@@ -171,4 +173,4 @@ Git 忽略整个 `dist/`，在 `data/` 下只保留 `.gitkeep`。其他临时文
 
 ## 许可
 
-本仓库以 [Apache License 2.0](LICENSE) 发布。
+项目自身代码采用 [Apache License 2.0](LICENSE)。模型、素材和依赖遵循[各自的许可条款](THIRD_PARTY_NOTICES.md)。

@@ -1,7 +1,8 @@
 import { CaseLog } from './CaseLog';
 import { GROUP_LABELS, GROUPS, type Group } from '../vision/loadPolicy';
 import type { VisionDiagnostics } from '../engine/useUnifiedVision';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { analysisTrace } from '../vision/analysisTrace';
+import { Alert, Share, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import type { GuideVisibility } from '../camera/previewGesture';
 import { LANDSCAPE_TEMPLATES, type LandscapeTemplateId } from '../engine/landscape';
@@ -181,6 +182,17 @@ export function SettingsModal({
                     </Pressable>)}
                 </View>
               </>}
+              <Text style={styles.statusLine}>仅保留最近 240 条耗时和状态，关闭即清空。无照片或位置。</Text>
+              <View style={styles.chipRow}>
+                <Pressable style={styles.chip} onPress={() => {
+                  void Share.share({ message: JSON.stringify(analysisTrace.snapshot()) })
+                    .catch(() => Alert.alert('诊断记录分享失败，请重试'));
+                }}><Text style={styles.chipText}>导出诊断</Text></Pressable>
+                <Pressable style={styles.chip} onPress={() => {
+                  analysisTrace.clear();
+                  Alert.alert('诊断记录已清空');
+                }}><Text style={styles.chipText}>清空记录</Text></Pressable>
+              </View>
               <Text style={styles.statusLine}>关闭浮层恢复完整拍摄。{diagnostics.load} {diagnostics.pressure}</Text>
             </View>}
             <View style={styles.statusBox}>

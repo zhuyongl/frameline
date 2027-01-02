@@ -45,7 +45,7 @@ flowchart TD
 | 当前可复用 | React Native 0.88 + Expo 58 + VisionCamera v5 + Skia、曝光/手势、28 张内置模板、相册导入、Android MediaPipe + ONNX、iOS Apple Vision |
 | Phase 0～1 | 已有权限、持久保存、统一调度、参考副本和双端构建。基线 Android 取预览快照，Phase 2 工作区已改为内存帧，iOS 帧输出仍有 JPEG 中转 |
 | [Phase 2 实时重构](ROADMAP.md#stage-2) | P0 分离预览、分析和辅助绘制，Android 内存帧，双端分级降载与量化实测。iOS 直接像素缓冲为 P1 |
-| Phase 3～4 | 主体跟踪、模板、导入和补算已有实现。Build 3 已接入 iOS MobileCLIP-S0（ONNX Runtime 1.24.3），待 macOS 构建与双端验证；完成四画幅规则构图验收与 `IFramingEvaluator` 接口冻结（已取消 CACNet / GAIC） |
+| Phase 3～4 | 主体跟踪、模板、导入和补算已有实现。Build 3 已接入 iOS MobileCLIP-S0（ONNX Runtime 1.24.3），已通过原生验包。Build 4 已冻结 `IFramingEvaluator`，四画幅规则构图待实拍（已取消 CACNet / GAIC） |
 | Phase 5～6 | 校验替换接口和回滚，双端离线、持续取景、保存对账及开源发布 |
 | v1.5 · Phase 7～12 | 训练构图与推荐模型，导出后按任务、平台、场景逐项替换，姿态仍复用成熟实现 |
 
@@ -279,7 +279,7 @@ sequenceDiagram
 ```
 
 - **取帧**　[帧回调](../app/src/vision/useLiveFrame.ts)在 VisionCamera 分析线程的 Worklet 上运行。未请求的帧直接释放。需要时通过 `scheduleOnRN` 将独立图像交回 JS，原始帧在回调结束时释放。
-- **推理**　[JS 调度器](../app/src/engine/useUnifiedVision.ts)同一时间只执行一轮分析，等待原生异步调用时可以处理快门事件。姿态与场景分帧调度，慢场景任务对下一帧的影响仍需[同机测量](ROADMAP.md#p23)。
+- **推理**　[JS 调度器](../app/src/engine/useUnifiedVision.ts)按需取一帧，场景加载和编码共用独立单任务队列。等待场景结果时仍可请求下一帧姿态并处理快门。姿态与场景分帧调度，慢场景任务对下一帧的影响仍需[同机测量](ROADMAP.md#p23)。
 - **保存**　[相机页](../app/src/camera/CameraScreen.tsx)先暂存照片，再等待[队列](../app/src/camera/captureQueueCore.ts)提交索引。交接成功后可继续拍摄，后续裁剪和相册写入按序执行。
 
 <a id="frame-pipeline"></a>
@@ -326,15 +326,15 @@ sequenceDiagram
 ```
 
 - [调度器](../app/src/engine/useUnifiedVision.ts)在相机启动回调后延迟启动。模型加载与状态查询分离，按需求准备本地资源，停止引擎时释放。弹窗等短暂停止采样时保留已加载模型。
-- 未请求帧直接释放。请求帧转换为独立图像，再对可见区域裁剪、缩放。长边不超过 480 px 的推理图仍需经过 JS 和原生复制，单做亮度时只读 96 × 128。相册导入仍可走文件接口。
-- 只有一轮分析在途。画幅、焦段或目标变化后丢弃过期回写。姿态和场景结果从请求帧开始计时，耗时达到 1.5 秒时丢弃。两类推理分帧执行。首轮同时到期时优先姿态，之后若场景推理已超过调度周期，仍让下一次已到期的姿态先执行。实测与剩余工作见[本轮进度](ROADMAP.md#android-progress)。
+- 未请求帧直接释放。请求帧转换为独立图像，再对可见区域裁剪、缩放。长边不超过 480 px 的推理图仍需经过 JS 和原生复制，Android 仅测亮度时在相机线程读取 Y 平面 16 × 16 个点，考虑行跨度、旋转和视频范围，不支持时回退到 96 × 128。相册导入仍可走文件接口。
+- 同一时刻最多一个取帧请求与一个独立场景任务。取消时废弃结果，原生调用结束后再释放槽位。画幅、焦段或目标变化后丢弃过期回写。姿态和场景结果从请求帧开始计时，耗时达到 1.5 秒时丢弃。两类推理分帧执行。首轮同时到期时优先姿态，之后若场景推理已超过调度周期，仍让下一次已到期的姿态先执行。实测与剩余工作见[本轮进度](ROADMAP.md#android-progress)。
 
 **iOS 帧生命周期**
 
 1. 调度器通过[单帧请求](../app/src/vision/frameRequest.ts)发布编号，同时最多等待一张图。相机线程未收到请求时直接释放帧。每个原始 Frame 在 finally 中释放一次。
 2. 收到请求时，同步用 HybridFrameConverter 渲染独立的 Nitro Image，交给 RN 线程。原始 Frame 不跨线程。请求超时为 1.2 秒，取消或过期的图像副本立即释放。可见区域按预览 cover 裁剪，核对横竖屏方向和边缘人物位置。
 3. 亮度采用缩小图。需要姿态或场景时写一张临时 JPEG，沿用 Swift 文件接口。Apple Vision 关键点映射到 33 点，近似点不能视为独立测量。分析结束清理临时文件、释放图像副本。将来评估直接处理像素缓冲。
-4. `prepareRealtime` 按需分别准备 Apple Vision 和场景编码。Build 3 使用主包 `mobileclip_s0_vision.onnx`，通过 SHA-256 和输入输出名称检查后创建 ONNX Runtime 会话。模型失效时保留手选和系统姿态。
+4. `prepareRealtime` 与 `prepareScene` 按需分别准备 Apple Vision 和场景编码。Build 3 使用主包 `mobileclip_s0_vision.onnx`，创建会话前校验 SHA-256。Build 4 检查输入输出名，运行全零 FP32 张量，校验 512 维归一化向量三个分量后才启用。模型失效时保留手选和系统姿态。
 5. 真机目标为每秒 3～5 个有效新样本，记录采集、转换、JPEG、推理耗时与跳帧。对比切画幅、开关辅助、后台恢复后的内存和温升。Android `lite` 与 `full` 姿态对照见 [Phase 2.5](ROADMAP.md#p25)，单图导入可保留 `full`。
 
 <a id="pipeline"></a>
@@ -475,7 +475,7 @@ flowchart TD
 每次推理关联模型包、预处理、候选生成器与阈值版本。设备后端按实测选择，记录模型大小、图分区、算子回退、数据复制与端到端耗时。即使避开某个算子，也需以 CPU 基线和真机分析结果决定是否开启加速。
 
 ```ts
-type Box = [number, number, number, number] // 有效画面归一化 [x1, y1, x2, y2]
+type Box = readonly [number, number, number, number] // 有效画面归一化 [x1, y1, x2, y2]
 
 type FramingEvaluationResult = {
   sessionId: string
@@ -490,6 +490,7 @@ type FramingEvaluationResult = {
 }
 
 interface IFramingEvaluator {
+  readonly version: 1
   evaluate(request: {
     sessionId: string
     revision: number
@@ -687,7 +688,7 @@ v1.0 使用现成姿态/场景模型与几何规则，按平台验证每一项�
 | 能力 | Android（主力开发端） | iOS（GitHub Actions + Sideloadly 自签） | 失败回退 |
 | --- | --- | --- | --- |
 | 实时姿态 | MediaPipe full 基线，实时 lite 通过后可选 | Apple Vision `VNDetectHumanBodyPoseRequest`（标注近似点，只比对共同可见关节） | 仅做构图与原图叠影 |
-| 场景检索（3.5 P0） | ONNX Runtime（`mobileclip_s0_vision.onnx`） | ONNX Runtime 1.24.3，同一份权重与模板，待原生包验证 | 按景别备选或手选，缺失时阻塞正式发布 |
+| 场景检索（3.5 P0） | ONNX Runtime（`mobileclip_s0_vision.onnx`） | ONNX Runtime 1.24.3，同一份权重与模板，待同图实测 | 按景别备选或手选，缺失时阻塞正式发布 |
 | 构图增强 | v1.0 固定使用几何规则（已取消 CACNet / GAIC）；v1.5 路线 D 按双端同机对比启用 | 同左 | 固定保留几何规则 |
 | 实时帧 | Frame Output 与 Worklets，限尺寸 RGBA 内存帧，原生直读待验证 | Frame Output 与 Worklets 必需 | 暂停识别，保留普通拍照 |
 

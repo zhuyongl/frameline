@@ -16,11 +16,11 @@ export function createFrameRequest<T extends { dispose(): void }>(
     const request = pending;
     pending = null;
     clearTimeout(request.timer);
-    signal(0);
+    try { signal(0); } catch { /* 相机线程可能已退出 */ }
     request.reject(new Error('相机采样已中断或超时'));
   }
 
-  function take() {
+  function take(planeOnly = false) {
     return new Promise<T>((resolve, reject) => {
       if (pending) {
         reject(new Error('已有采样请求'));
@@ -28,13 +28,13 @@ export function createFrameRequest<T extends { dispose(): void }>(
       }
       const id = ++sequence;
       pending = { id, resolve, reject, timer: setTimeout(cancel, timeoutMs) };
-      signal(id);
+      try { signal(planeOnly ? -id : id); } catch { cancel(); }
     });
   }
 
   function accept(id: number, image: T | null) {
     if (!pending || pending.id !== id) {
-      image?.dispose();
+      try { image?.dispose(); } catch { /* 迟到帧不影响新请求 */ }
       return;
     }
     const request = pending;
@@ -49,6 +49,7 @@ export function createFrameRequest<T extends { dispose(): void }>(
 
 /** 对齐预览的 cover 居中裁剪，保持姿态坐标与可见画面一致。 */
 export function visibleFrameRect(width: number, height: number, aspect: number) {
+  'worklet';
   if (width <= 0 || height <= 0 || !Number.isFinite(aspect) || aspect <= 0) {
     throw new Error('相机帧尺寸无效');
   }
@@ -66,4 +67,22 @@ export function analysisSize(width: number, height: number, limit = 480) {
   }
   const ratio = Math.min(1, Math.min(480, Math.max(1, limit)) / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * ratio)), height: Math.max(1, Math.round(height * ratio)) };
+}
+
+/** 在相机线程只读取可见范围内的 16×16 个亮度值。禁止把平面指针带出回调。 */
+export function sampleYPlane(bytes: Uint8Array, stride: number, width: number, height: number,
+  aspect: number, videoRange: boolean): number | null {
+  'worklet';
+  if (!Number.isInteger(stride) || stride < width || width < 16 || height < 16 ||
+      (height - 1) * stride + width > bytes.length) return null;
+  const rect = visibleFrameRect(width, height, aspect);
+  let sum = 0;
+  for (let i = 0; i < 16; i++) {
+    const row = (rect.y + Math.floor((i + .5) * rect.h / 16)) * stride;
+    for (let j = 0; j < 16; j++) {
+      sum += bytes[row + rect.x + Math.floor((j + .5) * rect.w / 16)]!;
+    }
+  }
+  const mean = sum / 256;
+  return videoRange ? Math.max(0, Math.min(255, (mean - 16) * 255 / 219)) : mean;
 }

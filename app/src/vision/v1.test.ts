@@ -5,7 +5,8 @@ import { parseTemplateBundle } from '../storage/parseTemplates';
 import { transformReference, referenceScale } from '../engine/referenceTransform';
 import { compatibleTemplates, refineFraming } from './poseRetriever';
 import { INITIAL_LOAD, pressureStep, moduleRetryAt, workload } from './loadPolicy';
-import { evaluateCrop, matchAspect } from './framingEvaluation';
+import { prepareDiagnosticProfile } from './poseProfile';
+import { evaluateCrop, matchAspect, evaluateFraming, type FramingEvaluationResult, type IFramingEvaluator } from './framingEvaluation';
 
 const items = parseTemplateBundle(templates).map(refineFraming);
 
@@ -94,4 +95,44 @@ it('requires a calibrated full-frame comparison for GAIC', () => {
   assert.equal(evaluateCrop(p,result)?.decision,'unknown');
   assert.equal(evaluateCrop(p,{...result,fullFrameScore:.69})?.decision,'keep');
   assert.equal(evaluateCrop(p,{...result,fullFrameScore:.4})?.decision,'refine');
+});
+
+it('checks framing adapter version, identity, aspect and scores before drawing', async () => {
+  const request = { ...stamp, frameRef: 'local', targetAspect: [3, 4] as [number, number] };
+  const refine: FramingEvaluationResult = { ...stamp, decision: 'refine', bestCropBox: crop.bestCropBox };
+  const evaluate = (overrides: Partial<FramingEvaluationResult>) =>
+    evaluateFraming({ version: 1, evaluate: async () => ({ ...refine, ...overrides }) }, request, () => true);
+  for (const aspect of [[3,4], [9,16], [16,9], [1,1], [4,3]] as const) {
+    request.targetAspect = [...aspect];
+    assert.equal((await evaluate({ confidence: .9 }))?.decision, 'refine');
+  }
+  assert.equal(await evaluate({ frameId: 1 }), null);
+  assert.equal(await evaluate({ sessionId: 'old' }), null);
+  assert.equal((await evaluate({ bestCropBox: [0,0,.5,1] }))?.reason, 'aspectMismatch');
+  assert.equal((await evaluate({ bestCropScore: Infinity }))?.reason, 'invalid');
+  assert.equal((await evaluate({ confidence: 1.1 }))?.reason, 'invalid');
+  assert.equal((await evaluate({ decision: 'unknown' }))?.bestCropBox, undefined);
+  const old = { version: 0, evaluate: async () => refine } as unknown as IFramingEvaluator;
+  assert.equal((await evaluateFraming(old, request, () => true))?.reason, 'unsupported');
+  let current = true;
+  assert.equal(await evaluateFraming({ version: 1, async evaluate() { current = false; return refine; } },
+    request, () => current), null);
+});
+
+it('retains the active pose session or retries the baseline exactly once after a damaged model', async () => {
+  const retained = { poseReady: true, retainedProfile: 'full-video' as const };
+  let retries = 0;
+  const baseline = async () => { retries++; return { poseReady: true }; };
+  assert.deepEqual(await prepareDiagnosticProfile(async () => retained, baseline), retained);
+  assert.equal(retries, 0);
+  const recovered = await prepareDiagnosticProfile(async () => { throw Error('invalid task'); }, baseline);
+  assert.equal(recovered.retainedProfile, 'full');
+  assert.equal(retries, 1);
+  const failed = async () => ({ poseReady: false });
+  assert.deepEqual(await prepareDiagnosticProfile(failed, failed), { poseReady: false });
+});
+
+it('rejects incompatible builtin vectors and isolates damaged scene data', () => {
+  assert.throws(() => parseTemplateBundle([{ ...templates[0], embeddingVersion: 'obsolete' }]));
+  assert.throws(() => parseTemplateBundle([{ ...templates[0], bgEmbedding: new Array(512).fill(0) }]));
 });

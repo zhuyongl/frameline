@@ -46,6 +46,8 @@ declare class FramelineVisionModule extends NativeModule<{}> {
   resourcePressure?(): Promise<'normal' | 'unknown' | 'warm' | 'hot' | 'memory'>;
   clearModelCache?(): Promise<boolean>;
   prepareRealtime?(pose: boolean, scene: boolean): Promise<NativePrepareResult & NativeTrainedModelsResult>;
+  prepareScene?(): Promise<boolean>;
+  analyzeSceneRgba?(pixels: Uint8Array, width: number, height: number): Promise<NativeRealtimeResult>;
   analyzeRgba?(pixels: Uint8Array, width: number, height: number, pose: boolean, scene: boolean): Promise<NativeRealtimeResult>;
   detectPose(imagePath: string): Promise<NativePoseResult>;
   encodeScene(imagePath: string): Promise<NativeSceneResult>;

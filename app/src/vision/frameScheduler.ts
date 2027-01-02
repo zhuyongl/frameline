@@ -62,3 +62,20 @@ export function planFrameTasks(input: FrameScheduleInput): FrameSchedulePlan | n
     runCompositionScore: !poseFirst && runCompositionScore,
   };
 }
+
+/** 场景任务单独占一个槽。取消只废弃结果，不提前复用仍在推理的模型。 */
+export function createSceneSlot() {
+  let active = false;
+  let revision = 0;
+  return {
+    get busy() { return active; },
+    invalidate() { revision++; },
+    start(task: (valid: () => boolean) => Promise<void>) {
+      if (active) return false;
+      active = true;
+      const stamp = revision;
+      void task(() => revision === stamp).finally(() => { active = false; });
+      return true;
+    },
+  };
+}

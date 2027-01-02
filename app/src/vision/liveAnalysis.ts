@@ -24,12 +24,14 @@ async function readAndroidPixels(image: Image, inference: boolean, limit: number
 }
 
 /** 只消费一帧，Android 传递有尺寸上限的 RGBA，iOS 继续使用 Apple Vision 文件入口。 */
-export async function analyzeLiveFrame(image: Image, plan: FrameSchedulePlan, stale: () => boolean, limit = 480) {
+export async function analyzeLiveFrame(image: Image, plan: FrameSchedulePlan, stale: () => boolean, limit = 480,
+  preprocessed?: () => void) {
   const scene = plan.runScene || plan.runCompositionScore;
   const inference = plan.runPose || scene;
   const android = Platform.OS === 'android';
   const frame = android ? await readAndroidPixels(image, inference, limit) : rawFrameFromSnapshot(image);
   const empty = { pose: null, embedding: null, poseMs: 0, sceneMs: 0, frame };
+  if (android || !inference) preprocessed?.();
   if (stale() || !inference) return empty;
   if (android && frame) {
     return { ...await inferPixels(frame.data, frame.width, frame.height, plan.runPose, scene), frame };
@@ -37,6 +39,7 @@ export async function analyzeLiveFrame(image: Image, plan: FrameSchedulePlan, st
 
   const path = await image.saveToTemporaryFileAsync('jpg', 62);
   try {
+    preprocessed?.();
     if (stale()) return empty;
     const start = performance.now();
     const pose = plan.runPose ? await detectPoseFromImage(path) : null;

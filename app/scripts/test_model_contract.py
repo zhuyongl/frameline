@@ -23,6 +23,10 @@ class ModelContractTest(unittest.TestCase):
         for source in [swift, kotlin]:
             self.assertIn('"pixel_values"', source)
             self.assertIn('"image_embeds"', source)
+            for index, expected in scene["probe"]["normalized"].items():
+                self.assertIn(f"[{index}]", source)
+                self.assertIn(str(abs(expected)), source)
+            self.assertIn(str(scene["probe"]["tolerance"]), source)
         self.assertIn("tensorData.asFloatBuffer()", kotlin)
         runtime = scene["runtime"].split()[-1]
         self.assertIn("onnxruntime-android:" + runtime, (native / "android/build.gradle").read_text("utf8"))

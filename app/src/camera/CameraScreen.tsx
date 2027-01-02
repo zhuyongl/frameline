@@ -1,3 +1,4 @@
+import { analysisTrace } from '../vision/analysisTrace';
 import type { Group } from '../vision/loadPolicy';
 import { clearModelCache, hasLite, type PoseProfile } from '../vision/nativeVision';
 import { PlanPicker } from '../overlay/PlanPicker';
@@ -281,6 +282,10 @@ export function CameraScreen() {
   const [group, setGroup] = useState<Group>('G');
   const [retry, setRetry] = useState(0);
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(false);
+  useEffect(() => {
+    analysisTrace.setEnabled(diagnosticsVisible);
+    return () => analysisTrace.setEnabled(false);
+  }, [diagnosticsVisible]);
 
   const [smartRoute, setSmartRoute] = useState<SmartRouteState>(INITIAL_SMART_ROUTE_STATE);
   const [tappedSmartScene, setTappedSmartScene] = useState<Exclude<ResolvedScene, 'unknown'> | null>(null);
@@ -356,8 +361,12 @@ export function CameraScreen() {
   const sensorActive = group !== 'A' && visionEngineEnabled && !modalBlocking && !countdown.active && !isGhostOnly;
   const horizonFeed = useHorizonFeed(sensorActive);
 
-  const landscapeRuleScoreRef = useRef<number | null>(null);
+  const onProfileFallback = useCallback((active: PoseProfile) => {
+    setProfile(active);
+    Alert.alert('姿态模型切换失败', '已恢复可用配置 ' + active);
+  }, []);
   const unifiedVision = useUnifiedVision({
+    onProfileFallback,
     horizonFeed,
     enabled: group >= 'C' && visionEngineEnabled && !disableFrameOutput,
     group, retry, profile, capturing,
@@ -378,13 +387,9 @@ export function CameraScreen() {
       !manualPortraitTemplateId &&
       resolvedScene === 'portrait',
     sceneIntervalMs: manualPortraitTemplateId ? SCENE_SAMPLE_MS : SCENE_SEEK_SAMPLE_MS,
-    wantCompositionScore:
-      !isGhostOnly &&
-      !countdown.active &&
-      !referenceOverlay &&
-      resolvedScene === 'landscape',
+    // v1.0 风景构图固定走规则，调试目录残留的评分头也不能触发场景推理。
+    wantCompositionScore: false,
     lockedSubject,
-    fallbackScore: () => landscapeRuleScoreRef.current,
   });
   posesRef.current = unifiedVision.poses;
   validPoseAtRef.current = unifiedVision.poseReady ? unifiedVision.validPoseAt : null;
@@ -433,7 +438,6 @@ export function CameraScreen() {
     hapticsEnabled,
     paused: countdown.active,
   });
-  landscapeRuleScoreRef.current = landscapeGuidance.snapshot.compositionScore;
 
   const sharedLevelActive =
     sensorActive &&
