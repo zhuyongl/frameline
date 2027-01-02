@@ -64,8 +64,12 @@ function withFramelineModels(config) {
     if (!podfile.includes("pod 'onnxruntime-objc'")) {
       const anchor = /^([ \t]*)use_expo_modules!.*$/m;
       if (!anchor.test(podfile)) throw new Error('未找到 iOS Expo 模块配置');
+      const pods = [
+        "pod 'onnxruntime-c', :path => '../.cache/ios-ort/onnxruntime-c'",
+        "pod 'onnxruntime-objc', :path => '../.cache/ios-ort/onnxruntime-objc', :modular_headers => true",
+      ];
       cfg.modResults.contents = podfile.replace(anchor,
-        (line, indent) => line + "\n" + indent + "pod 'onnxruntime-objc', '1.24.3', :modular_headers => true");
+        (line, indent) => [line, ...pods.map(pod => indent + pod)].join("\n"));
     }
     return cfg;
   });

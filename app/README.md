@@ -165,6 +165,7 @@ adb shell dumpsys battery
 
 1. 将 [工作流](../.github/workflows/ios-ipa.yml)、应用完整源码、测试、插件、`scripts/verify_ipa.py` 和 npm 锁文件一并纳入版本控制。首次手动触发要求工作流已在默认分支。操作方式见 [GitHub 手册](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)。
 2. 在 **Actions → Build Unsigned iOS IPA → Run workflow** 选择待测提交所在分支和 `Release`。Release 内置 JS，可脱离 Metro 启动。Debug 用于连接开发服务器，不计入离线验收。
+   在 Mac 手动构建时，还需从 `app/` 执行 `python3 -B scripts/prepare_ios_runtime.py` 后再安装 Pods。[官方 Pod 下载服务故障](https://github.com/microsoft/onnxruntime/issues/34408)期间，脚本使用同版本微软 NuGet 的 XCFramework 和固定提交的 Objective-C 源码，校验 NuGet 与 Pod 规格摘要。此二进制与原 Pod 归档来自不同构建。
 3. 使用 `macos-26`、Xcode 26.6、Node 22 和 iOS 16.4 以上真机。[Expo SDK 58](https://docs.expo.dev/versions/latest/) 要求 Xcode 26.4 或以上。若镜像更新导致指定路径失效，对照 [Runner 清单](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)更新 DEVELOPER_DIR。
 4. 工作流依次执行 npm ci、类型检查、单测、Expo Prebuild、Pods 安装与真机 Archive。使用应用同名 Scheme，不需要上传 Apple ID、证书或描述文件。无需下载 Android 模型。产物检查覆盖 ARM64、iPhoneOS、权限、应用标识、ZIP 完整性及 Release 的 main.jsbundle。
 5. 从 Artifacts 下载 `FrameLine-ios-Release-unsigned-ipa`，将外层 ZIP 中的 IPA 原件与校验文件解压到仓库根目录下的 `dist/ios/`。在仓库根目录打开 PowerShell，签名前执行以下命令。

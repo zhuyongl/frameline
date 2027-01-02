@@ -71,11 +71,18 @@ jobs:
           path: app/assets/models/mobileclip_s0_vision.onnx
           key: ios-scene-model-${{ hashFiles('app/scripts/android-models.json') }}
 
+      - name: Cache verified ONNX Runtime NuGet package
+        uses: actions/cache@v4
+        with:
+          path: app/.cache/ios-ort/runtime.nupkg
+          key: ios-ort-${{ hashFiles('app/scripts/prepare_ios_runtime.py') }}
+
       - name: Prepare verified MobileCLIP and generate iOS project
         working-directory: app
         run: |
           set -euo pipefail
           node scripts/fetch-models.mjs --ios
+          python3 -B scripts/prepare_ios_runtime.py
           npx --no-install expo prebuild --platform ios --clean --no-install 2>&1 | tee "$RUNNER_TEMP/frameline-prebuild.log"
 
       - name: Install CocoaPods dependencies
