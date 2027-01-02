@@ -123,6 +123,7 @@ tools/training/output/
 
 # --- Large model weights ---
 *.onnx
+*.onnx.data
 *.task
 *.pt
 *.pth
