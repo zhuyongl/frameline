@@ -1,7 +1,8 @@
 import { Canvas, Circle, Group, Skia } from '@shopify/react-native-skia';
 import { useEffect, useMemo, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { lineSourceFor } from '../storage/builtinTemplates';
 import { referenceScale } from '../engine/referenceTransform';
 import type { LevelState } from '../engine/level';
 import type { PortraitStep2Result } from '../engine/portrait';
@@ -50,6 +51,7 @@ export function PortraitOverlay({
   onSkipPose?: () => void;
 }) {
   const opacity = useGuideOpacity(visible, fading, guideOpacity);
+  const line = template && lineSourceFor(template);
   const svg = template?.poseSpec?.contourSvgPath;
   const contour = useMemo(() => {
     if (!svg || width <= 1 || height <= 1) return null;
@@ -57,8 +59,8 @@ export function PortraitOverlay({
     if (!path) return null;
     // 先投影到取景坐标，再用固定 dp 描边，避免横竖线与不同画幅的虚线疏密失衡。
     const matrix = Skia.Matrix();
-    if (adjustment) {
-      const { scale, offsetX, offsetY } = adjustment;
+    if (adjustment || line) {
+      const { scale, offsetX, offsetY } = adjustment ?? { scale: 1, offsetX: 0, offsetY: 0 };
       const {sx, sy} = referenceScale(template?.overlayWidth, template?.overlayHeight, width, height, scale);
       matrix.translate(offsetX + width * (1 - sx) / 2, offsetY + height * (1 - sy) / 2);
       matrix.scale(sx, sy);
@@ -68,7 +70,7 @@ export function PortraitOverlay({
     const builder = Skia.PathBuilder.MakeFromPath(path);
     builder.transform(matrix);
     return builder.build();
-  }, [svg, width, height, flippedHorizontal, adjustment, template?.overlayWidth, template?.overlayHeight]);
+  }, [svg, line, width, height, flippedHorizontal, adjustment, template?.overlayWidth, template?.overlayHeight]);
 
   if (!visible || width <= 1 || height <= 1) return null;
   const corners = !showSilhouette && template
@@ -81,8 +83,20 @@ export function PortraitOverlay({
 
   return (
     <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { opacity }]}>
+      {line && (
+        <Image pointerEvents="none" source={line} resizeMode="contain" fadeDuration={0}
+          style={{
+            width, height, position: 'absolute', tintColor: WHITE,
+            opacity: showSilhouette ? (alignedVisual ? .24 : .82) : .44,
+            transform: [
+              { translateX: adjustment?.offsetX ?? 0 }, { translateY: adjustment?.offsetY ?? 0 },
+              { scaleX: (flippedHorizontal ? -1 : 1) * (adjustment?.scale ?? 1) },
+              { scaleY: adjustment?.scale ?? 1 },
+            ],
+          }} />
+      )}
       <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
-        {contour && (
+        {!line && contour && (
           <Group opacity={showSilhouette ? (alignedVisual ? 0.2 : 0.46) : 0.24}>
             <GuidePath path={contour} dotted />
           </Group>

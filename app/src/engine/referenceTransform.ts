@@ -10,8 +10,10 @@ export function referenceScale(w: number | undefined, h: number | undefined,
 
 export function transformReference(template: TemplateSpec, adjustment: ReferenceOverlayState | null,
   width: number, height: number): TemplateSpec {
-  if (!adjustment || adjustment.templateId !== template.id || width <= 1 || height <= 1) return template;
-  const { scale, offsetX, offsetY } = adjustment;
+  // 自动推荐也使用等比居中映射，让线稿和检测目标落在同一矩形内。
+  const active = adjustment?.templateId === template.id ? adjustment : null;
+  if (width <= 1 || height <= 1 || (!active && (template.source !== 'builtin' || !template.overlayUri))) return template;
+  const { scale, offsetX, offsetY } = active ?? { scale: 1, offsetX: 0, offsetY: 0 };
   const {sx, sy} = referenceScale(template.overlayWidth, template.overlayHeight, width, height, scale);
   const x = (v: number) => .5 + (v - .5) * sx + offsetX / width;
   const y = (v: number) => .5 + (v - .5) * sy + offsetY / height;

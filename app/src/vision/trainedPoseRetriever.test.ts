@@ -29,15 +29,15 @@ describe('IPoseRetriever trained fallback', () => {
       native: null,
     });
     assert.equal(retriever instanceof ScenePoseRetriever, true);
-    const target = templates.find((item) => item.id === 'cafe-03');
+    const target = templates.find((item) => item.id === 'cafe-ink-03');
     assert.ok(target?.bgEmbedding);
     const hits = await retriever.retrieve({ sceneEmbedding: target.bgEmbedding, topK: 3 });
-    assert.equal(hits[0]?.templateId, 'cafe-03');
+    assert.equal(hits[0]?.templateId, 'cafe-ink-03');
   });
 
   it('ranks by two-tower cosine when native towers succeed', async () => {
-    const cafe = templates.find((item) => item.id === 'cafe-03');
-    const street = templates.find((item) => item.id === 'street-01');
+    const cafe = templates.find((item) => item.id === 'cafe-ink-03');
+    const street = templates.find((item) => item.id === 'street-ink-04');
     assert.ok(cafe?.poseSpec && street?.poseSpec);
     const retriever = resolvePoseRetriever({
       templates: [cafe, street],
@@ -56,7 +56,7 @@ describe('IPoseRetriever trained fallback', () => {
       sceneEmbedding: cafe.bgEmbedding!,
       topK: 2,
     });
-    assert.equal(hits[0]?.templateId, 'cafe-03');
+    assert.equal(hits[0]?.templateId, 'cafe-ink-03');
     assert.ok((hits[0]?.score ?? 0) > (hits[1]?.score ?? 0));
   });
 

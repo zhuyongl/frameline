@@ -17,10 +17,24 @@ const templatesPath = join(
 describe('builtin portrait templates', () => {
   const templates = parseTemplateBundle(JSON.parse(readFileSync(templatesPath, 'utf8')));
 
-  it('loads 28 portrait templates with pose, thumbs and 512d embeddings', () => {
-    assert.equal(templates.length, 28);
+  it('ignores inferred joints outside the frame and below close-up or half-length crops', () => {
+    for (const template of templates) {
+      const limit = template.framing === 'closeup' ? 23 : template.framing === 'half' ? 25 : 33;
+      template.poseSpec!.keypoints.forEach(({ x, y, visibility }, index) => {
+        if (index >= limit || x <= 0 || x >= 1 || y <= 0 || y >= 1) {
+          assert.equal(visibility, 0, template.id);
+        }
+      });
+    }
+  });
+
+  it('loads 48 portrait templates with pose, thumbs and 512d embeddings', () => {
+    assert.equal(templates.length, 48);
+    assert.equal(new Set(templates.map(t => t.id)).size, 48);
     for (const template of templates) {
       assert.equal(template.mode, 'portrait');
+      assert.equal(template.overlayUri, `lines/${template.id}.png`);
+      assert.deepEqual([template.overlayWidth, template.overlayHeight], [640, 960]);
       assert.equal(template.bgEmbedding?.length, 512);
       assert.equal(template.poseSpec?.keypoints.length, 33);
       assert.ok(template.poseSpec?.contourSvgPath.startsWith('M '));
@@ -69,6 +83,11 @@ describe('builtin portrait templates', () => {
     for (const template of templates) {
       counts[sceneIdFromTags(template.tags, template.id)] += 1;
     }
-    assert.deepEqual(counts, { street: 7, outdoor: 7, cafe: 7, night: 7 });
+    assert.deepEqual(counts, { street: 12, outdoor: 12, cafe: 12, night: 12 });
+    for (const scene of Object.keys(counts)) {
+      for (const framing of ['env','full','half','closeup']) {
+        assert.equal(templates.filter(t => t.tags.includes(scene) && t.framing === framing).length, 3);
+      }
+    }
   });
 });

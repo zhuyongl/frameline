@@ -1,26 +1,22 @@
 {
-  "version": 1,
+  "version": 2,
   "schema": "TemplateSpec",
-  "count": 28,
+  "count": 48,
   "embeddingDim": 512,
   "poseKeypointCount": 33,
   "templatesFile": "templates.json",
   "thumbsDir": "thumbs",
+  "linesDir": "lines",
   "source": "builtin",
   "poseModel": "mediapipe-pose-landmarker-full",
   "embeddingModel": "tinyclip-8m-int8-vision-onnx",
-  "numPoses": 4,
-  "primaryStrategy": "largest_centered",
-  "zeroPersonPolicy": "landscape",
-  "portraitOnly": true,
-  "sceneCounts": {
-    "cafe": 7,
-    "night": 7,
-    "outdoor": 7,
-    "street": 7
-  },
-  "skipped": [],
-  "realPoseLandmarks": true,
   "embeddingVersion": "tinyclip-8m-int8:bbf8426b0e548881:rgb224-v1",
+  "sceneCounts": {
+    "street": 12,
+    "outdoor": 12,
+    "cafe": 12,
+    "night": 12
+  },
+  "realPoseLandmarks": true,
   "realTinyClipEmbeddings": true
 }

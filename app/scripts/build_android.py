@@ -41,6 +41,38 @@ def file_hash(path):
         return digest(stream)
 
 
+def prune_template_cache(folder, photos):
+    """Metro 增量导出不会清除已下架的图片。仅清理生成目录中的旧内置模板。"""
+    keep = {re.sub(r"[^a-z0-9_.]", "", "assets_templates_" + row[field].replace("/", "_"))
+            for row in photos for field in ("thumbUri", "overlayUri")}
+    for path in folder.glob("drawable-*/assets_templates_*"):
+        if (path.name.startswith(("assets_templates_thumbs_", "assets_templates_lines_"))
+                and path.name not in keep and path.is_file()):
+            path.unlink()
+
+
+def verify_template_assets(package, photos):
+    # AAPT 会改写资源名并重压 PNG。核实 JPEG 全集摘要和同尺寸透明线稿数量。
+    prefix = "base/res/" if package.suffix == ".aab" else "res/"
+    comics = []
+    guides = 0
+    with zipfile.ZipFile(package) as archive:
+        for entry in archive.infolist():
+            if not entry.filename.startswith(prefix):
+                continue
+            if entry.filename.endswith(".jpg"):
+                with archive.open(entry) as stream:
+                    comics.append(digest(stream))
+            elif entry.filename.endswith(".png"):
+                with archive.open(entry) as stream:
+                    header = stream.read(26)
+                if header[16:24] == b"\x00\x00\x02\x80\x00\x00\x03\xc0":
+                    guides += 1
+    if sorted(comics) != sorted(p["artSha256"] for p in photos) or guides != len(photos):
+        raise ValueError(f"内置图片与清单不符，请检查旧资源缓存。漫画 {len(comics)}，线稿 {guides}")
+    print(f"内置图片校验通过，漫画 {len(comics)}，线稿 {guides}")
+
+
 def verify_archive(path, variant):
     bundle = path.suffix == ".aab"
     prefix = "base/" if bundle else ""
@@ -135,6 +167,9 @@ def build(variant, kind, clean):
         if file_hash(assets / model["name"]) != model["sha256"]:
             raise ValueError(f"原生工程模型与清单不一致 {model['name']}")
     wrapper = ANDROID / ("gradlew.bat" if WINDOWS else "gradlew")
+    photos = json.loads((APP / "assets/templates/attribution.json").read_bytes())["photos"]
+    if variant == "release":
+        prune_template_cache(ANDROID / "app/build/generated/res/react/release", photos)
     task = ":app:" + ("assemble" if kind == "apk" else "bundle") + variant.capitalize()
     run(wrapper, *(["clean"] if clean else []), task, f"-PreactNativeArchitectures={ARCH}",
         "-Pandroid.cmakeVersion=3.31.6", "--max-workers=4", "--console=plain", cwd=ANDROID)
@@ -146,6 +181,8 @@ def build(variant, kind, clean):
         package = Path(tmp) / target.name
         shutil.copyfile(built, package)
         verify_archive(package, variant)
+        if variant == "release":
+            verify_template_assets(package, photos)
         if kind == "apk":
             verify_apk(package, variant)
         else:

@@ -35,7 +35,9 @@ def verify(rebuild=False):
     manifest = json.loads(manifest_file.read_bytes())
     photos = json.loads((folder / "attribution.json").read_bytes())["photos"]
     labels = {p["id"]: p["scene"] for p in photos}
-    if len(items) != 28 or len(labels) != 28 or set(labels) != {item["id"] for item in items}:
+    count = manifest["count"]
+    if (count < 4 or len(items) != count or len(photos) != count or len(labels) != count
+            or set(labels) != {item["id"] for item in items}):
         raise ValueError("Unexpected template inventory")
     rows, variations = [], []
     with TinyClipEncoder(model) as encoder:
@@ -71,7 +73,7 @@ def verify(rebuild=False):
             item.get("embeddingVersion") != SCENE_VERSION for item in items):
         raise ValueError("Template version mismatch")
     pool = np.asarray([item["bgEmbedding"] for item in items], dtype=np.float32)
-    if pool.shape != (28, 512) or not np.allclose(np.linalg.norm(pool, axis=1), 1, atol=.001):
+    if pool.shape != (count, 512) or not np.allclose(np.linalg.norm(pool, axis=1), 1, atol=.001):
         raise ValueError("Invalid embeddings")
     hits, different = 0, []
     for i, row in enumerate(rows):
@@ -83,11 +85,11 @@ def verify(rebuild=False):
         row["otherTop3"] = [items[j]["id"] for j in order[1:4]]
         hits += any(labels[j] == labels[row["id"]] for j in row["otherTop3"])
         different.extend(float(scores[j]) for j in range(i) if labels[items[j]["id"]] != labels[row["id"]])
-    if hits < 26:
-        raise ValueError(f"Leave-one-out Hit@3 regression: {hits}/28")
+    if hits * 28 < 26 * count:
+        raise ValueError(f"Leave-one-out Hit@3 regression: {hits}/{count}")
     stats = {k: np.percentile(v, [0, 5, 50, 95, 100]).round(4).tolist()
              for k, v in [("changed", different), ("stable", variations)]}
-    print("Self top-1: 28/28, leave-one-out Hit@3:", hits, "/28, min/p05/p50/p95/max:", stats)
+    print(f"Self top-1: {count}/{count}, leave-one-out Hit@3: {hits}/{count}, min/p05/p50/p95/max:", stats)
     if rebuild:
         replace_json(index, items)
         replace_json(manifest_file, manifest)

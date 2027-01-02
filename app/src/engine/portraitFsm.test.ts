@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { parseTemplateBundle } from '../storage/parseTemplates';
-import { observePerson } from './portrait';
+import { observePerson, evaluatePortraitStep2 } from './portrait';
 import {
   ALIGN_FLASH_MS,
   ALIGN_HOLD_MS,
@@ -23,7 +23,7 @@ const templates = parseTemplateBundle(
     ),
   ),
 );
-const template = templates.find((item) => item.id === 'street-01');
+const template = templates.find((item) => item.id === 'street-ink-04');
 assert.ok(template);
 const keypoints = template.poseSpec?.keypoints ?? [];
 const person = observePerson(keypoints);
@@ -171,7 +171,7 @@ describe('portrait two-step state machine', () => {
     assert.equal(output.snapshot.step?.id, 'dark');
   });
   it('replays the built-in templates without framing loops or false pose success', () => {
-    assert.ok(templates.some(t => t.id === 'cafe-03'));
+    assert.equal(templates.length, 48);
     for (const t of templates) {
       const pose = t.poseSpec?.keypoints ?? [];
       const observed = observePerson(pose);
@@ -191,7 +191,7 @@ describe('portrait two-step state machine', () => {
           state = output.state;
         }
         assert.equal(state.phase, 'clean', t.id);
-        assert.equal(skipped, t.id === 'cafe-03', t.id);
+        assert.equal(skipped, evaluatePortraitStep2(pose, t).templateGroups === 0, t.id);
         assert.equal(haptics, skipped ? 1 : 2, t.id);
       }
     }

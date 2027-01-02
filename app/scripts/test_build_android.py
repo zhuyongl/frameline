@@ -50,6 +50,36 @@ class AndroidArchiveTest(unittest.TestCase):
         for bundle in (False, True):
             android.verify_archive(self.package(bundle=bundle), "release")
 
+    def test_prune_only_obsolete_generated_templates(self):
+        generated = self.folder / "drawable-mdpi"
+        generated.mkdir()
+        old = generated / "assets_templates_thumbs_street01.jpg"
+        old.touch()
+        keep = ["assets_templates_thumbs_streetink01.jpg", "assets_templates_lines_streetink01.png",
+                "assets_templates_user_custom.jpg", "other.jpg"]
+        for name in keep:
+            (generated / name).touch()
+        android.prune_template_cache(self.folder, [{"thumbUri": "thumbs/street-ink-01.jpg",
+                                                    "overlayUri": "lines/street-ink-01.png"}])
+        self.assertEqual(sorted(p.name for p in generated.iterdir()), sorted(keep))
+
+    def test_rejects_missing_guide_or_stale_photo_even_with_optimized_names(self):
+        photos = [{"artSha256": hashlib.sha256(b"comic").hexdigest()}]
+        for bundle in (False, True):
+            path = self.package(bundle=bundle)
+            prefix = "base/res/" if bundle else "res/"
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr(prefix + "1a.jpg", b"comic")
+            with self.assertRaises(ValueError):
+                android.verify_template_assets(path, photos)
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.write(android.APP / "assets/templates/lines/street-ink-01.png", prefix + "2b.png")
+            android.verify_template_assets(path, photos)
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr(prefix + "3c.jpg", b"stale")
+            with self.assertRaises(ValueError):
+                android.verify_template_assets(path, photos)
+
     def test_model_outside_manifest_directory(self):
         path = self.package()
         with zipfile.ZipFile(path, "a") as archive:

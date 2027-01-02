@@ -1140,7 +1140,7 @@ export function CameraScreen() {
         scene: 'portrait',
         support: supportLevelForTemplate(item),
         displayMode: 'outline',
-        ghostOpacity: 0.28,
+        ghostOpacity: item.source === 'builtin' ? 0.6 : 0.28,
         flippedHorizontal: false,
         offsetX: 0,
         offsetY: 0,

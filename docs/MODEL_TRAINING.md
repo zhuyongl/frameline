@@ -42,7 +42,7 @@ Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VID
 1. **固定来源。** 以 [Android 清单](../app/scripts/android-models.json)中 `tinyclip_8m_vision_int8.onnx` 的固定提交和 SHA-256 为参照，与[建库常量](../tools/template_builder/constants.py)核对。登记源权重、视觉投影层、输入输出名称、工具版本、转换和随包分发许可。缺授权时暂停对应交付，报告阻塞项。
 2. **在电脑建立基准。** 用[建库编码器](../tools/template_builder/embed.py)和桌面 ONNX Runtime CPU 生成样例输出。每个样例保存图片摘要、旋正后的有效区域、输入张量、投影后原始向量、单位向量、候选 ID 和点积分数。固定内置库版本、关节输入与屏蔽列表。只用获准样例，私人参考留在设备。
 3. **复用同一份 ONNX。** iOS 与 Android 固定 ONNX Runtime 1.24.3，输入 `pixel_values` 为 FP32 RGB、NCHW、短边 224 等比缩放后居中裁剪，除以 255 后按清单的 RGB 均值与标准差归一化，输出 `image_embeds` 为 512 维，经 L2 归一化参与检索。
-4. **复现桌面对照。** 在仓库根目录运行 `python tools/verify_scene.py --output data/scene-build5.json`。使用现有 28 张内置缩略图，保存图像和索引摘要、单位向量与前三名。该自检用于发现输入类型、索引和排序问题，实拍命中率另测。
+4. **复现桌面对照。** 在仓库根目录运行 `python tools/verify_scene.py --output data/scene-build6.json`。使用现有 48 张内置缩略图，保存图像和索引摘要、单位向量与前三名。该自检用于发现输入类型、索引和排序问题，实拍命中率另测。
 5. **打包与实测。** 同步实现[原生接入和索引迁移](ARCHITECTURE.md#scene-runtime)及[Release 验包](../app/README.md#model-release)。分别保留源模型与实际打包资源的散列。新装断网首次使用、清缓存重启后均需成功，不能依赖预先下载的缓存。
 
 #### 如何判断双端推荐是否一致
@@ -64,7 +64,7 @@ Android 诊断包另含 MediaPipe Lite v1，可在同一包里切换 IMAGE / VID
 
 经方案评估，**v1.0 不再移植、接入 CACNet 或 GAIC 原版模型到手机端**：
 
-1. **体验与维护取舍**：v1.0 已通过几何规则（水平、留白、中心、切头/切脚保护）、28 张内置人像模板与参考叠影完整覆盖拍摄体验。原版 CACNet（VGG16 体积较大、无整图分差易误催促）与 GAIC（依赖自定义 RoDAlign 算子）存在端侧部署与许可验证负担，且后续 v1.5 会全面替换为自研轻量模型，先行端侧适配属于重复投入。
+1. **体验与维护取舍**：v1.0 已通过几何规则（水平、留白、中心、切头/切脚保护）、48 张内置人像模板与参考叠影完整覆盖拍摄体验。原版 CACNet（VGG16 体积较大、无整图分差易误催促）与 GAIC（依赖自定义 RoDAlign 算子）存在端侧部署与许可验证负担，且后续 v1.5 会全面替换为自研轻量模型，先行端侧适配属于重复投入。
 2. **数据集保留，模型代码不上线**：**取消 GAIC 模型代码与权重接入**，但在许可核实合规的前提下，**保留 [GAICD](https://github.com/HuiZeng/Grid-Anchor-based-Image-Cropping-Pytorch) 公开框评分数据集**用于 v1.5 Phase 8 的 A1 轻量基底训练；若仅在电脑或 Colab 对比学术指标，也不导出到手机端。
 3. **契约复用**：[framingEvaluation.ts](../app/src/vision/framingEvaluation.ts) 的目标比例外扩、主体防切头、过期丢弃与[统一裁决顺序](ARCHITECTURE.md#decision)保持冻结，v1.5 路线 D 直接接入即可。
 

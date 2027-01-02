@@ -1,467 +1,841 @@
 [
   {
-    "file": "cafe-01.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.203204,
-    "cx": 0.511168,
-    "cy": 0.655857,
-    "score": 0.375957,
-    "box": [
-      0.310817,
-      0.402296,
-      0.711518,
-      0.909417
-    ]
+    "id": "street-ink-01",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0094,
+    "medianPx": 0.0,
+    "p90Px": 2.0
   },
   {
-    "file": "cafe-02.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.154641,
-    "cx": 0.493494,
-    "cy": 0.686921,
-    "score": 0.328907,
-    "box": [
-      0.267061,
-      0.516185,
-      0.719927,
-      0.857657
-    ]
+    "id": "street-ink-02",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      14,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.005,
+    "medianPx": 0.0,
+    "p90Px": 2.0
   },
   {
-    "file": "cafe-03.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.251515,
-    "cx": 0.58661,
-    "cy": 0.62325,
-    "score": 0.412158,
-    "box": [
-      0.375805,
-      0.324972,
-      0.797415,
-      0.921529
-    ]
+    "id": "street-ink-03",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0087,
+    "medianPx": 1.0,
+    "p90Px": 3.2
   },
   {
-    "file": "cafe-04.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.24847,
-    "cx": 0.536654,
-    "cy": 0.51638,
-    "score": 0.456898,
-    "box": [
-      0.287296,
-      0.26727,
-      0.786012,
-      0.765489
-    ]
+    "id": "street-ink-04",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0516,
+    "medianPx": 3.0,
+    "p90Px": 11.6
   },
   {
-    "file": "cafe-05.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.143165,
-    "cx": 0.248698,
-    "cy": 0.767955,
-    "score": 0.244379,
-    "box": [
-      0.094454,
-      0.535911,
-      0.402941,
-      1.0
-    ]
+    "id": "street-ink-05",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0561,
+    "medianPx": 1.4,
+    "p90Px": 8.8
   },
   {
-    "file": "cafe-06.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.133721,
-    "cx": 0.511972,
-    "cy": 0.553427,
-    "score": 0.370378,
-    "box": [
-      0.382747,
-      0.294731,
-      0.641198,
-      0.812123
-    ]
+    "id": "street-ink-06",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0417,
+    "medianPx": 1.0,
+    "p90Px": 4.4
   },
   {
-    "file": "cafe-07.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.202489,
-    "cx": 0.623952,
-    "cy": 0.668919,
-    "score": 0.352864,
-    "box": [
-      0.374695,
-      0.465825,
-      0.873208,
-      0.872012
-    ]
+    "id": "street-ink-07",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0555,
+    "medianPx": 1.4,
+    "p90Px": 14.2
   },
   {
-    "file": "night-01.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.205133,
-    "cx": 0.454204,
-    "cy": 0.739893,
-    "score": 0.339991,
-    "box": [
-      0.257042,
-      0.479787,
-      0.651366,
-      1.0
-    ]
+    "id": "street-ink-08",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0528,
+    "medianPx": 4.0,
+    "p90Px": 13.2
   },
   {
-    "file": "night-01.jpg",
-    "index": 1,
-    "primary": false,
-    "area": 0.187346,
-    "cx": 0.453686,
-    "cy": 0.778291,
-    "score": 0.311465,
-    "box": [
-      0.285073,
-      0.500516,
-      0.622299,
-      1.056066
-    ]
+    "id": "street-ink-09",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0421,
+    "medianPx": 5.0,
+    "p90Px": 17.4
   },
   {
-    "file": "night-02.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.212237,
-    "cx": 0.565043,
-    "cy": 0.724701,
-    "score": 0.349333,
-    "box": [
-      0.342644,
-      0.486124,
-      0.787442,
-      0.963277
-    ]
+    "id": "street-ink-10",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12
+    ],
+    "inkFraction": 0.0578,
+    "medianPx": 11.0,
+    "p90Px": 63.8
   },
   {
-    "file": "night-03.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.663231,
-    "cx": 0.44981,
-    "cy": 0.673112,
-    "score": 0.687802,
-    "box": [
-      -0.05742,
-      0.346223,
-      0.957041,
-      1.0
-    ]
+    "id": "street-ink-11",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      16
+    ],
+    "inkFraction": 0.0533,
+    "medianPx": 3.6,
+    "p90Px": 40.4
   },
   {
-    "file": "night-04.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 1.173326,
-    "cx": 0.470485,
-    "cy": 0.891079,
-    "score": 0.954957,
-    "box": [
-      -0.114661,
-      0.389783,
-      1.055631,
-      1.392375
-    ]
+    "id": "street-ink-12",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12
+    ],
+    "inkFraction": 0.0599,
+    "medianPx": 2.2,
+    "p90Px": 29.8
   },
   {
-    "file": "night-05.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.324764,
-    "cx": 0.651622,
-    "cy": 0.655131,
-    "score": 0.435315,
-    "box": [
-      0.364159,
-      0.372692,
-      0.939085,
-      0.93757
-    ]
+    "id": "outdoor-ink-01",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      14,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0079,
+    "medianPx": 0.0,
+    "p90Px": 2.0
   },
   {
-    "file": "night-06.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.203961,
-    "cx": 0.566994,
-    "cy": 0.713792,
-    "score": 0.347732,
-    "box": [
-      0.346198,
-      0.482854,
-      0.78779,
-      0.94473
-    ]
+    "id": "outdoor-ink-02",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0073,
+    "medianPx": 0.0,
+    "p90Px": 2.0
   },
   {
-    "file": "night-07.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.312249,
-    "cx": 0.384428,
-    "cy": 0.750635,
-    "score": 0.401494,
-    "box": [
-      0.156225,
-      0.408561,
-      0.61263,
-      1.09271
-    ]
+    "id": "outdoor-ink-03",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0124,
+    "medianPx": 0.0,
+    "p90Px": 1.4
   },
   {
-    "file": "outdoor-01.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.102749,
-    "cx": 0.647989,
-    "cy": 0.610823,
-    "score": 0.293495,
-    "box": [
-      0.55554,
-      0.332969,
-      0.740439,
-      0.888677
-    ]
+    "id": "outdoor-ink-04",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0525,
+    "medianPx": 1.4,
+    "p90Px": 8.0
   },
   {
-    "file": "outdoor-02.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.191124,
-    "cx": 0.48265,
-    "cy": 0.50909,
-    "score": 0.425478,
-    "box": [
-      0.355942,
-      0.131995,
-      0.609358,
-      0.886186
-    ]
+    "id": "outdoor-ink-05",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0429,
+    "medianPx": 0.0,
+    "p90Px": 7.8
   },
   {
-    "file": "outdoor-03.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.082474,
-    "cx": 0.483798,
-    "cy": 0.630789,
-    "score": 0.301826,
-    "box": [
-      0.420997,
-      0.302475,
-      0.546599,
-      0.959103
-    ]
+    "id": "outdoor-ink-06",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0331,
+    "medianPx": 1.0,
+    "p90Px": 10.0
   },
   {
-    "file": "outdoor-04.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.042544,
-    "cx": 0.482269,
-    "cy": 0.634162,
-    "score": 0.272373,
-    "box": [
-      0.431776,
-      0.423523,
-      0.532763,
-      0.844801
-    ]
+    "id": "outdoor-ink-07",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0745,
+    "medianPx": 2.8,
+    "p90Px": 12.0
   },
   {
-    "file": "outdoor-05.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.056644,
-    "cx": 0.491976,
-    "cy": 0.880452,
-    "score": 0.178224,
-    "box": [
-      0.433508,
-      0.638251,
-      0.550443,
-      1.122654
-    ]
+    "id": "outdoor-ink-08",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0437,
+    "medianPx": 7.0,
+    "p90Px": 15.2
   },
   {
-    "file": "outdoor-06.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.088396,
-    "cx": 0.459756,
-    "cy": 0.589955,
-    "score": 0.320073,
-    "box": [
-      0.382488,
-      0.303949,
-      0.537024,
-      0.87596
-    ]
+    "id": "outdoor-ink-09",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0511,
+    "medianPx": 1.0,
+    "p90Px": 7.8
   },
   {
-    "file": "outdoor-07.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.136768,
-    "cx": 0.519555,
-    "cy": 0.402682,
-    "score": 0.353629,
-    "box": [
-      0.371246,
-      0.172138,
-      0.667865,
-      0.633226
-    ]
+    "id": "outdoor-ink-10",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12
+    ],
+    "inkFraction": 0.0549,
+    "medianPx": 6.2,
+    "p90Px": 73.3
   },
   {
-    "file": "street-01.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.477085,
-    "cx": 0.624125,
-    "cy": 0.55444,
-    "score": 0.576463,
-    "box": [
-      0.315708,
-      0.167719,
-      0.932542,
-      0.94116
-    ]
+    "id": "outdoor-ink-11",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12
+    ],
+    "inkFraction": 0.0706,
+    "medianPx": 4.2,
+    "p90Px": 20.8
   },
   {
-    "file": "street-02.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.079262,
-    "cx": 0.548571,
-    "cy": 0.637627,
-    "score": 0.293572,
-    "box": [
-      0.444896,
-      0.446498,
-      0.652247,
-      0.828756
-    ]
+    "id": "outdoor-ink-12",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12
+    ],
+    "inkFraction": 0.0614,
+    "medianPx": 5.0,
+    "p90Px": 26.0
   },
   {
-    "file": "street-03.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.133744,
-    "cx": 0.347557,
-    "cy": 0.445459,
-    "score": 0.324939,
-    "box": [
-      0.222841,
-      0.177362,
-      0.472273,
-      0.713556
-    ]
+    "id": "cafe-ink-01",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0087,
+    "medianPx": 0.0,
+    "p90Px": 7.4
   },
   {
-    "file": "street-04.jpg",
-    "index": 0,
-    "primary": false,
-    "area": 0.029591,
-    "cx": 0.473243,
-    "cy": 0.54365,
-    "score": 0.298995,
-    "box": [
-      0.422015,
-      0.399244,
-      0.524471,
-      0.688056
-    ]
+    "id": "cafe-ink-02",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0128,
+    "medianPx": 0.0,
+    "p90Px": 1.0
   },
   {
-    "file": "street-04.jpg",
-    "index": 1,
-    "primary": true,
-    "area": 0.036686,
-    "cx": 0.464932,
-    "cy": 0.507932,
-    "score": 0.310428,
-    "box": [
-      0.418803,
-      0.309108,
-      0.51106,
-      0.706757
-    ]
+    "id": "cafe-ink-03",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.014,
+    "medianPx": 2.0,
+    "p90Px": 7.0
   },
   {
-    "file": "street-05.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.267064,
-    "cx": 0.435913,
-    "cy": 0.580388,
-    "score": 0.443333,
-    "box": [
-      0.240335,
-      0.239011,
-      0.631491,
-      0.921765
-    ]
+    "id": "cafe-ink-04",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0488,
+    "medianPx": 0.0,
+    "p90Px": 4.4
   },
   {
-    "file": "street-06.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.131838,
-    "cx": 0.50843,
-    "cy": 0.724102,
-    "score": 0.297154,
-    "box": [
-      0.388967,
-      0.448203,
-      0.627892,
-      1.0
-    ]
+    "id": "cafe-ink-05",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.038,
+    "medianPx": 1.0,
+    "p90Px": 4.2
   },
   {
-    "file": "street-06.jpg",
-    "index": 1,
-    "primary": false,
-    "area": 0.097751,
-    "cx": 0.944911,
-    "cy": 0.634902,
-    "score": 0.171206,
-    "box": [
-      0.811357,
-      0.451922,
-      1.078466,
-      0.817882
-    ]
+    "id": "cafe-ink-06",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0421,
+    "medianPx": 1.0,
+    "p90Px": 5.8
   },
   {
-    "file": "street-07.jpg",
-    "index": 0,
-    "primary": true,
-    "area": 0.35684,
-    "cx": 0.435771,
-    "cy": 0.664338,
-    "score": 0.474939,
-    "box": [
-      0.169998,
-      0.328676,
-      0.701545,
-      1.0
-    ]
+    "id": "cafe-ink-07",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.0584,
+    "medianPx": 6.4,
+    "p90Px": 88.5
+  },
+  {
+    "id": "cafe-ink-08",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.0525,
+    "medianPx": 4.0,
+    "p90Px": 20.0
+  },
+  {
+    "id": "cafe-ink-09",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.0452,
+    "medianPx": 6.4,
+    "p90Px": 27.0
+  },
+  {
+    "id": "cafe-ink-10",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.0568,
+    "medianPx": 5.2,
+    "p90Px": 20.4
+  },
+  {
+    "id": "cafe-ink-11",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.0575,
+    "medianPx": 12.0,
+    "p90Px": 42.3
+  },
+  {
+    "id": "cafe-ink-12",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.0629,
+    "medianPx": 4.0,
+    "p90Px": 37.0
+  },
+  {
+    "id": "night-ink-01",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      14,
+      15,
+      16,
+      23,
+      24,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0088,
+    "medianPx": 0.0,
+    "p90Px": 4.0
+  },
+  {
+    "id": "night-ink-02",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0081,
+    "medianPx": 0.0,
+    "p90Px": 2.0
+  },
+  {
+    "id": "night-ink-03",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0085,
+    "medianPx": 1.0,
+    "p90Px": 4.2
+  },
+  {
+    "id": "night-ink-04",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0366,
+    "medianPx": 0.0,
+    "p90Px": 2.2
+  },
+  {
+    "id": "night-ink-05",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0405,
+    "medianPx": 0.0,
+    "p90Px": 2.2
+  },
+  {
+    "id": "night-ink-06",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28
+    ],
+    "inkFraction": 0.0552,
+    "medianPx": 1.0,
+    "p90Px": 6.0
+  },
+  {
+    "id": "night-ink-07",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0508,
+    "medianPx": 1.0,
+    "p90Px": 6.4
+  },
+  {
+    "id": "night-ink-08",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.0495,
+    "medianPx": 2.0,
+    "p90Px": 10.2
+  },
+  {
+    "id": "night-ink-09",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24
+    ],
+    "inkFraction": 0.06,
+    "medianPx": 2.8,
+    "p90Px": 10.2
+  },
+  {
+    "id": "night-ink-10",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      14,
+      15,
+      16
+    ],
+    "inkFraction": 0.079,
+    "medianPx": 1.0,
+    "p90Px": 11.4
+  },
+  {
+    "id": "night-ink-11",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12,
+      16
+    ],
+    "inkFraction": 0.0784,
+    "medianPx": 6.4,
+    "p90Px": 46.1
+  },
+  {
+    "id": "night-ink-12",
+    "people": 1,
+    "visibleJoints": [
+      11,
+      12
+    ],
+    "inkFraction": 0.0576,
+    "medianPx": 5.6,
+    "p90Px": 22.8
   }
 ]

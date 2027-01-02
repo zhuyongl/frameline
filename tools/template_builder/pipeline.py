@@ -140,7 +140,7 @@ def run_pipeline(args: Namespace) -> int:
     log_stage(1, "加载图片")
     paths = list_image_paths(input_dir)
     if not paths:
-        print(f"  未在 {input_dir} 找到图片。请放入 Unsplash / Pexels 或个人照片。")
+        print(f"  未在 {input_dir} 找到图片。请放入 已获授权的照片。")
         return 0
 
     download = not args.no_download_models

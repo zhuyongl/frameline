@@ -2,7 +2,7 @@
 
 **已实现**。本目录的 Python 脚本把获准使用的照片处理为 App 参考模板。个人离线包和手机相册导入均可使用。前者适合批量处理，后者在手机上选图和指定人物。两种来源有独立的文件目录，详见[个人模板包说明](../app/assets/templates/user/README.md)。
 
-**版本分工**　v1.0 Phase 3 补齐 28 张内置模板的环境人像与特写景别，完善无姿态模块时的纯图入库及向量补算。[Phase 3.5](../docs/MODEL_TRAINING.md#tinyclip) 用本工具的 TinyCLIP-8M INT8 输出对照 Android 与 iOS。建库时需记录模型摘要、预处理和模板版本，不兼容的向量须重算。Phase 5 定义样本授权与分组规范，模板包不自动进入训练集。v1.5 Phase 7～12 另建获准数据清单，开展构图与推荐训练。详见[开发计划](../docs/ROADMAP.md#roadmap)、[模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
+**版本分工**　v1.0 Phase 3 使用 48 套内置漫画与透明线稿，完善无姿态模块时的纯图入库及向量补算。[Phase 3.5](../docs/MODEL_TRAINING.md#tinyclip) 用本工具的 TinyCLIP-8M INT8 输出对照 Android 与 iOS。建库时需记录模型摘要、预处理和模板版本，不兼容的向量须重算。Phase 5 定义样本授权与分组规范，模板包不自动进入训练集。v1.5 Phase 7～12 另建获准数据清单，开展构图与推荐训练。详见[开发计划](../docs/ROADMAP.md#roadmap)、[模型训练手册](../docs/MODEL_TRAINING.md#data)与[A/B 对照脚本](training/README.md)。
 
 ## 输出与使用范围
 
@@ -112,11 +112,12 @@ python build_templates.py --input raw_photos --output output --dry-run
 python build_templates.py --input raw_photos --output output --format both --source user
 ```
 
-重新生成内置库（需先下载样片，原图仍不入库）：
+重建 [Build 6 内置库](../docs/ILLUSTRATIONS.md)前，先在 app 目录执行 node scripts/fetch-models.mjs 下载固定权重。以下命令在 tools 目录运行，直接读取已复核的漫画和线稿，重建关节、向量、清单、质量报告和 Metro 静态映射。
 
 ```bash
-python fetch_builtin_photos.py
-python build_templates.py --input raw_photos --output ../app/assets/templates --format json --source builtin --portrait-only --meta builtin_sources.json
+python build_illustrations.py
+python verify_scene.py
+python ../app/scripts/release_audit.py --distribution
 ```
 
 常用参数：
@@ -158,4 +159,4 @@ python -m pytest tests
 
 ### 内置场景索引
 
-在仓库根目录运行 `python -B tools/verify_scene.py --output data/scene-build5.json` 做检索与同图扰动自检。只有主动更新内置向量时才加 `--rebuild`。该参数更新模板 JSON 与模型清单，不改照片或关节。显式指定的 ONNX 也必须与 TinyCLIP 固定权重的 SHA-256 相同。
+在仓库根目录运行 `python -B tools/verify_scene.py --output data/scene-build6.json` 做检索与同图扰动自检。只有主动更新内置向量时才加 `--rebuild`。该参数更新模板 JSON 与模型清单，不改照片或关节。显式指定的 ONNX 也必须与 TinyCLIP 固定权重的 SHA-256 相同。

@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Image,
   PanResponder,
@@ -11,7 +11,7 @@ import {
 
 import { suggestAspectRatioForReference, type AspectRatioId } from '../camera/aspect';
 import { clamp } from '../camera/zoom';
-import { overlaySourceFor } from '../storage/builtinTemplates';
+import { lineSourceFor, overlaySourceFor } from '../storage/builtinTemplates';
 import type { ReferenceOverlayState, TemplateSpec } from '../types';
 
 export function GhostOverlay({
@@ -37,6 +37,8 @@ export function GhostOverlay({
   ) => void;
   onSwitchAspect?: (ratio: AspectRatioId) => void;
 }) {
+  const [whiteLine, setWhiteLine] = useState(true);
+  const line = lineSourceFor(template);
   const current = useRef(state);
   current.current = state;
   const onChangeRef = useRef(onChangeTransform);
@@ -106,12 +108,21 @@ export function GhostOverlay({
         ]}
 
       >
-        {ghost && source && <Image source={source} resizeMode="contain" style={styles.image} />}
+        {ghost && source && (line && !comparingOriginal
+          ? <Image source={line} fadeDuration={0} resizeMode="contain"
+              style={[styles.image, { tintColor: whiteLine ? '#fff' : '#111' }]} />
+          : <Image source={source} fadeDuration={0} resizeMode="contain" style={styles.image} />)}
       </View>
 
       {adjusting && <View style={StyleSheet.absoluteFill} {...panResponder.panHandlers} />}
       {ghost && !comparingOriginal ? (
         <View pointerEvents="box-none" style={styles.noticesWrap}>
+          {line && !adjusting ? (
+            <Pressable accessibilityRole="button" onPress={() => setWhiteLine(value => !value)}
+              style={styles.aspectChip}>
+              <Text style={styles.aspectChipText}>{whiteLine ? '切换黑线' : '切换白线'}</Text>
+            </Pressable>
+          ) : null}
           {isLowResFallback ? (
             <View pointerEvents="none" style={styles.noticePill}>
               <Text style={styles.noticeText}>仅有小图，叠影可能模糊</Text>

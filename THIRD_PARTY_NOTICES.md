@@ -16,7 +16,7 @@ Build 5 移除 MobileCLIP-S0 运行依赖，不使用旧权重或检索索引作
 
 ## 模板
 
-[28 张参考小图的作者、原页面和下载来源](app/assets/templates/attribution.json) 与模板 ID 一一对应。依据 [Pexels License](https://www.pexels.com/license/) 和 [使用条款第 5、6 节](https://www.pexels.com/terms-of-service/)，需逐项复核实际展示方式、可识别人物及第三方权利，避免暗示代言或提供独立图库下载。未记录可证明全部场景均获许可的凭据。私人参考不进入本清单，也不作为训练数据。
+Build 6 的 [48 套内置漫画与线稿](app/assets/templates/attribution.json) 由 OpenAI ImageGen 生成，参见[来源、使用范围与复核记录](docs/ILLUSTRATIONS.md)。已移除旧图库样片与下载清单。私人参考不进入本清单，也不作为训练数据。
 
 ## 复核命令
 
@@ -27,4 +27,4 @@ python -B app/scripts/release_audit.py --output dist/notices
 python -B app/scripts/release_audit.py --distribution
 ```
 
-第一条检查 28 个来源与实际文件，生成 inventory.json 和 notices.txt。第二条遇到未通过复核的资源或未声明许可的 npm 依赖会返回非零。仅在取得可复核依据后登记 `distributionReview` 和 `evidenceRef`，保留凭据原件于授权档案。此脚本只检查记录，正式放行还需核对原生依赖、实际附带的许可文本、真机记录与签名。
+第一条检查 48 套模板的来源、场景与景别配额、96 个图像文件及配对摘要，生成 inventory.json 和 notices.txt。第二条遇到未通过复核的资源或未声明许可的 npm 依赖会返回非零。仅在取得可复核依据后登记 `distributionReview` 和 `evidenceRef`，保留凭据原件于授权档案。此脚本只检查记录，正式放行还需核对原生依赖、实际附带的许可文本、真机记录与签名。

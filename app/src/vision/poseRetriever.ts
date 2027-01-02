@@ -21,6 +21,7 @@ function visible(point?: PoseKeypoint) {
 }
 
 export function refineFraming(item: TemplateSpec): TemplateSpec {
+  if (item.source === 'builtin' && item.overlayUri) return item;
   const k = item.poseSpec?.keypoints;
   if (!k) return item;
   const shoulders = visible(k[11]) && visible(k[12]) ? Math.abs(k[11]!.x - k[12]!.x) : 0;

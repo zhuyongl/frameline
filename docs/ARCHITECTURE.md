@@ -42,7 +42,7 @@ flowchart TD
 
 | 阶段 | 能力与技术交付 |
 | --- | --- |
-| 当前可复用 | React Native 0.88 + Expo 58 + VisionCamera v5 + Skia、曝光/手势、28 张内置模板、相册导入、Android MediaPipe + ONNX、iOS Apple Vision |
+| 当前可复用 | React Native 0.88 + Expo 58 + VisionCamera v5 + Skia、曝光/手势、[48 套内置漫画与透明线稿](ILLUSTRATIONS.md)、相册导入、Android MediaPipe + ONNX、iOS Apple Vision |
 | Phase 0～1 | 已有权限、持久保存、统一调度、参考副本和双端构建。基线 Android 取预览快照，Phase 2 工作区已改为内存帧，iOS 帧输出仍有 JPEG 中转 |
 | [Phase 2 实时重构](ROADMAP.md#stage-2) | P0 分离预览、分析和辅助绘制，Android 内存帧，双端分级降载与量化实测。iOS 直接像素缓冲为 P1 |
 | Phase 3～4 | 主体跟踪、模板、导入和补算已有实现。Build 5 双端使用 TinyCLIP-8M INT8（ONNX Runtime 1.24.3）。Build 4 已冻结 `IFramingEvaluator`，四画幅规则构图待实拍（已取消 CACNet / GAIC） |

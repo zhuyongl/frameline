@@ -36,7 +36,7 @@ function clonePose(template: TemplateSpec): PoseKeypoint[] {
 
 describe('portrait framing and pose tolerance', () => {
   it('keeps person framing independent of an unmeasurable tilt', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const person = observePerson(clonePose(template))!;
     const base = { template, person, currentZoom: 1, shaking: false, horizonReliable: false, rollDeg: NaN };
     const result = evaluatePortraitStep1(base);
@@ -47,7 +47,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('asks the photographer to pan in screen space when the person is off center', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const person = observePerson(clonePose(template));
     assert.ok(person);
     const matched = evaluatePortraitStep1({
@@ -73,7 +73,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('treats a matching template pose as aligned under the loose limb tolerance', () => {
-    const template = templateById('cafe-01');
+    const template = templateById('cafe-ink-01');
     const result = evaluatePortraitStep2(clonePose(template), template);
     assert.equal(result.aligned, true);
     assert.equal(result.arrows.length, 0);
@@ -81,7 +81,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('only flags clearly misaligned limbs and keeps small natural offsets quiet', () => {
-    const template = templateById('street-02');
+    const template = templateById('street-ink-09');
     const live = clonePose(template);
     const mild = evaluatePortraitStep2(live, template);
     assert.equal(mild.aligned, true);
@@ -101,13 +101,15 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('warns in plain Chinese when a live knee is cropped and keeps a matching template quiet', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const person = observePerson(clonePose(template));
     assert.ok(person?.keypoints);
     const live = clonePose(template);
-    const knee = live[25];
-    const ankle = live[27];
+    // 迈步图左膝被前腿遮挡，使用清晰可见的右膝模拟裁切。
+    const knee = live[26];
+    const ankle = live[28];
     assert.ok(knee && ankle);
+    assert.ok(knee.visibility >= .35 && ankle.visibility >= .35);
     knee.y = 0.99;
     ankle.visibility = 0.05;
     const cropped = evaluatePortraitStep1({
@@ -123,7 +125,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('keeps a single dark-scene exposure hint when the preview is too dark', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const person = observePerson(clonePose(template));
     assert.ok(person);
     const result = evaluatePortraitStep1({
@@ -141,7 +143,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('asks for eye-level framing before zoom when the camera pitch misses the shot', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const person = observePerson(clonePose(template));
     assert.ok(person);
     const result = evaluatePortraitStep1({
@@ -158,7 +160,7 @@ describe('portrait framing and pose tolerance', () => {
     assert.doesNotMatch(result.step.message, /切到/);
   });
   it('uses separate physical enter and exit limits, including exact boundaries', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const person = observePerson(clonePose(template));
     assert.ok(person);
     for (const [key, enter, exit] of [
@@ -189,7 +191,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('shows one actionable joint, stabilizes a close tie and releases a hidden joint', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     function pose(left: number, right: number) {
       const points = clonePose(template).map(p => ({ ...p, visibility: 0 }));
       for (const side of [0, 1]) {
@@ -222,7 +224,7 @@ describe('portrait framing and pose tolerance', () => {
   });
 
   it('measures raw elbow degrees and ignores coincident keypoints', () => {
-    const template = templateById('street-01');
+    const template = templateById('street-ink-04');
     const poseAt = (deg: number) => {
       const pose = clonePose(template).map(p => ({ ...p, visibility: 0 }));
       const angle = deg * Math.PI / 180;

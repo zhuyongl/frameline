@@ -1,6 +1,6 @@
 /**
  * 本地存储层入口。
- * M3 从内置 JSON 包装载 28 个人像模板、512d 场景向量与参考小图。
+ * 从内置包加载人像模板、512 维场景向量、漫画和透明线稿。
  */
 export type { TemplateSpec } from '../types';
 export {

@@ -1,11 +1,17 @@
 {
-  "processed": 28,
-  "written": 28,
-  "skipped": [],
+  "count": 48,
   "sceneCounts": {
-    "cafe": 7,
-    "night": 7,
-    "outdoor": 7,
-    "street": 7
-  }
+    "street": 12,
+    "outdoor": 12,
+    "cafe": 12,
+    "night": 12
+  },
+  "framingCounts": {
+    "env": 12,
+    "full": 12,
+    "half": 12,
+    "closeup": 12
+  },
+  "poseEngine": "MediaPipe Pose Full",
+  "alignmentMetric": "silhouette boundary to nearest guide stroke (640x960 pixels)"
 }

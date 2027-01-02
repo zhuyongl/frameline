@@ -42,7 +42,7 @@ it('isolates diagnostic steps and backs off repeated failures', () => {
 });
 
 it('exposes all four framing filters and selects measurable actions', () => {
-  assert.equal(items.length,28);
+  assert.equal(items.length,48);
   assert.deepEqual(new Set(items.map(t => t.framing)), new Set(['env','full','half','closeup']));
   const close = items.find(t => t.framing === 'closeup')!;
   const hits = compatibleTemplates(items, close.poseSpec!.keypoints);
@@ -57,7 +57,7 @@ it('moves the reference target and joints together without editing the stored te
   const changed = transformReference(raw, { templateId: raw.id, support:'framingAndPose', scene:'portrait',
     displayMode:'outline', ghostOpacity:.28, flippedHorizontal:false, scale:1.2, offsetX:10, offsetY:-10 },100,200);
   assert.ok(Math.abs(changed.poseSpec!.keypoints[0]!.x - (.6+(x-.5)*1.2)) < 1e-6);
-  assert.equal(changed.framingSpec.heightRatio, raw.framingSpec.heightRatio * 1.2);
+  assert.ok(Math.abs(changed.framingSpec.heightRatio - raw.framingSpec.heightRatio * .9) < 1e-6);
   assert.equal(raw.poseSpec!.keypoints[0]!.x,x);
 });
 

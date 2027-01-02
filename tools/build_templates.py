@@ -37,7 +37,7 @@ __all__ = [
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="从 Unsplash / Pexels 或个人照片离线生成定格线模板包。",
+        description="从 已获授权的照片离线生成定格线模板包。",
     )
     parser.add_argument(
         "--input",
